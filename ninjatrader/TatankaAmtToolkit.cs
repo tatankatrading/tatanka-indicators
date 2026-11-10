@@ -37,7 +37,7 @@ namespace TatankaTrading.AmtToolkit
     {
         public const string Name = "Tatanka AMT Toolkit";
         public const string Short = "Tatanka AMT";
-        public const string Version = "1.2.2";
+        public const string Version = "1.2.3";
         public const string Website = "tatankatrading.com";
     }
 
@@ -863,18 +863,23 @@ namespace TatankaTrading.AmtToolkit
                 main = new Profile(RowStep(rowMult), S.MaxProfileRows); mainKey = pk; mainStart = b.Start; mainStats = null;
             }
             // Prior-day value is built from the RTH Session for VA only (08:30-15:00 CT by default), the Dalton convention.
-            bool tradeRows = MinuteTrades != null && (S.mvp_tf_mode == "Session" || S.mvp_tf_mode == "Weekly") && subbars != null && subbars.Count > 0;
+            // ...the current Session or Weekly profile from its minutes' trades where they are known; a bar with none keeps
+            // Calc Precision's bars, as every past profile without trades (v1.2.3)
+            List<List<KeyValuePair<double, double>>> rows = new List<List<KeyValuePair<double, double>>>();
+            if (mainWindow && MinuteTrades != null && (S.mvp_tf_mode == "Session" || S.mvp_tf_mode == "Weekly") && subbars != null)
+                foreach (Bar one in subbars) rows.Add(MinuteTrades(one.Start, one.Volume));
+            bool tradeRows = rows.Any(x => x != null && x.Count > 0);
             foreach (Bar q in Aggregate(raw, calc))
             {
                 mm.Add(q, true);
                 if (mainWindow && !tradeRows) main.Add(q, true);
                 if (S.cc_enable && MathEx.InSession(q.Start, S.cc_sess_def)) { day.Add(q, true); if (vaFirst == DateTime.MinValue) vaFirst = q.Start; vaEnd = q.End; }
             }
-            if (mainWindow && tradeRows)
-                foreach (Bar one in subbars)
+            if (tradeRows)
+                for (int i = 0; i < subbars.Count; i++)
                 {
-                    List<KeyValuePair<double, double>> trades = MinuteTrades(one.Start, one.Volume);
-                    if (trades != null && trades.Count > 0) main.AddPrices(trades); else main.Add(one, true);
+                    List<KeyValuePair<double, double>> trades = rows[i];
+                    if (trades != null && trades.Count > 0) main.AddPrices(trades); else main.Add(subbars[i], true);
                 }
             ProfileStats dev = mainStats ?? main.Stats(S.mvp_val_pct);
             UpdateTpo(b, spSession);
@@ -2312,8 +2317,20 @@ namespace NinjaTrader.NinjaScript.Indicators
             DateTime m = new DateTime(t.Ticks - rem);
             return rem == 0 ? m.AddMinutes(-1) : m;
         }
+        // A 1-minute bar of the chart's ending in (a, b] (CT): the window held trading.
+        private bool HasMinute(DateTime a, DateTime b)
+        {
+            var m = BarsArray[1];
+            for (int i = m.Count - 1; i >= 0; i--)
+            {
+                DateTime t = CT(m.GetTime(i));
+                if (t <= a) return false;
+                if (t <= b) return true;
+            }
+            return false;
+        }
         // The current Session or Weekly profile's ticks, from its start: the week's Sunday 17:00 open, or the Session
-        // Time window that began last (to its end).
+        // Time window that began last with trading in it (to its end).
         private void RequestPeriodTicks()
         {
             if (!cfg.mvp_master || (cfg.mvp_tf_mode != "Session" && cfg.mvp_tf_mode != "Weekly")) return;
@@ -2325,7 +2342,16 @@ namespace NinjaTrader.NinjaScript.Indicators
                 int a = int.Parse(range[0].Substring(0, 2)) * 60 + int.Parse(range[0].Substring(2));
                 int z = int.Parse(range[1].Substring(0, 2)) * 60 + int.Parse(range[1].Substring(2));
                 start = now.Date.AddMinutes(a); if (start > now) start = start.AddDays(-1);
-                DateTime close = start.AddMinutes(z > a ? z - a : z + 1440 - a); if (close < end) end = close;
+                int len = z > a ? z - a : z + 1440 - a;
+                // the window that began last with trading in it (v1.2.3): over a weekend or a holiday the profile is still
+                // the one before (Friday's on Monday morning)
+                // (today's while it is open and trading now, or just began: in its first minutes no 1-minute bar of it may
+                // have closed yet, after a halt (a 1700 window) none for an hour)
+                bool trading = now < start.AddMinutes(len) && (now < start.AddMinutes(3)
+                    || (BarsArray[1].Count > 0 && CT(BarsArray[1].GetTime(BarsArray[1].Count - 1)) > now.AddMinutes(-3)));
+                for (int back = 0; back < 7; back++)
+                    if ((back == 0 && trading) || HasMinute(start.AddDays(-back), start.AddDays(-back).AddMinutes(len))) { start = start.AddDays(-back); break; }
+                DateTime close = start.AddMinutes(len); if (close < end) end = close;
             }
             var day = new TickDay { Start = start, End = end.AddMinutes(5) };
             periodTicks = day; periodWaitUntil = DateTime.UtcNow.AddSeconds(120);   // the load waits this long at most for them

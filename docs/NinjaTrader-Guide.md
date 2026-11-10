@@ -26,7 +26,7 @@ The Tatanka AMT Toolkit puts a complete Auction Market Theory read on one chart.
 3. Pick the zip and confirm. NinjaTrader compiles it and says the import succeeded.
 4. Open a chart, right-click → **Indicators**, double-click **Tatanka AMT Toolkit**, then **OK**.
 
-The first load can take a while: the Toolkit loads 1-minute, 30-minute and daily history in the background. Until that's done the chart shows *"Tatanka AMT v1.2.2 — loading chart and secondary history…"*. It also downloads the tick history of the last 5 RTH sessions for the prior day's value (below); the first time on a PC that can add up to a minute.
+The first load can take a while: the Toolkit loads 1-minute, 30-minute and daily history in the background. Until that's done the chart shows *"Tatanka AMT v1.2.3 — loading chart and secondary history…"*. It also downloads the tick history of the last 5 RTH sessions for the prior day's value (below); the first time on a PC that can add up to a minute.
 
 ## 2. Set up the chart
 
@@ -182,7 +182,7 @@ With **11. Volume Profile → Profile Period** on Session or Weekly (the default
 
 NinjaTrader has no auto-update. When a new version is posted:
 
-1. Compare the dashboard header (**Tatanka AMT v1.2.2**) with the [latest release](https://github.com/TatankaTrading/tatanka-indicators/releases/latest).
+1. Compare the dashboard header (**Tatanka AMT v1.2.3**) with the [latest release](https://github.com/TatankaTrading/tatanka-indicators/releases/latest).
 2. Download the new zip from the same link and import it the same way. Accept the overwrite.
 3. Reload the chart (F5). Your saved settings are kept.
 
