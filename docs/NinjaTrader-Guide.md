@@ -33,7 +33,7 @@ The first load can take a while: the Toolkit loads 1-minute, 30-minute and daily
 | Setting | Value | Where |
 | --- | --- | --- |
 | Instrument | Any futures symbol (built for ES, NQ, CL, GC and their micros) | Chart → Data Series |
-| Bars | Minute (for example 5 or 15 minute) | Data Series → Type / Value |
+| Bars | Minute (for example 5 or 15 minute; 5 or 10 minute on gold, see [Each market's own hours](#each-markets-own-hours-v124)) | Data Series → Type / Value |
 | Trading hours | ETH (the full Globex session) | Data Series → Trading hours |
 | Days to load | 90 (400 if you use the yearly profile) | Data Series → Load data based on |
 | Tick Replay | Off | Data Series |
@@ -41,7 +41,7 @@ The first load can take a while: the Toolkit loads 1-minute, 30-minute and daily
 
 The Toolkit uses the prices your chart loads, so the merge policy decides where levels from before a contract roll sit. *Merge non back adjusted* keeps them at the prices that actually traded, the same as TradingView's default. *Merge back adjusted* shifts them onto the current contract. After changing it, right-click the chart → **Reload All Historical Data**.
 
-Every session time in the Toolkit is CME exchange time (Central), written for ES's regular hours (08:30-15:00 CT). Leave those inputs at their defaults, even if you live in another time zone or chart another market. On another market they move to that market's own regular hours by themselves (**1. Global Settings → Use Instrument Hours**, on by default): on gold (GC) the IB is 07:20-08:20 and the close 12:30, on crude (CL) the IB is 08:00-09:00 and the close 13:30. See [Each market's own hours](#each-markets-own-hours-v124). The Toolkit shows a warning on the chart if a session time was changed (**1. Global Settings → Warn if Session Times Were Changed**).
+Every session time in the Toolkit is CME exchange time (Central), written for ES's regular hours (08:30-15:00 CT). Leave those inputs at their defaults, even if you live in another time zone or chart another market. On another market they move to that market's own regular hours by themselves (**1. Global Settings → Use Instrument Hours**, on by default): on gold (GC) the IB is 07:20-08:20 and the close 12:30 (on 1-, 5- or 10-minute bars), on crude (CL) the IB is 08:00-09:00 and the close 13:30. See [Each market's own hours](#each-markets-own-hours-v124). The Toolkit shows a warning on the chart if a session time was changed (**1. Global Settings → Warn if Session Times Were Changed**).
 
 Tip: once the chart looks right, save it as a template (right-click the chart → **Templates → Save As**) so a new ES or NQ chart opens with the same setup.
 
@@ -71,7 +71,7 @@ The Toolkit is organized around the questions an auction read asks every session
 **Which reference prices matter?**
 - Overnight high and low (removed at the RTH close by default, 15:00 CT on ES), previous day, week and month high and low, the weekly open (Sunday Globex) and the RTH open.
 
-**Dashboard** (top right by default): session, day type, pivot bias (price versus your pasted pivot), overnight inventory, open location, daily ATR and ATR used, and 80% Rule status. The header shows **Tatanka AMT v1.0.0** and tatankatrading.com.
+**Dashboard** (top right by default): session, day type, pivot bias (price versus your pasted pivot), overnight inventory, open location, daily ATR and ATR used, and 80% Rule status. The header shows **Tatanka AMT v1.2.4** and tatankatrading.com.
 
 ## 4. Daily levels
 
@@ -182,23 +182,25 @@ With **11. Volume Profile → Profile Period** on Session or Weekly (the default
 
 The session fields are written for ES's regular hours, 08:30-15:00 CT. With **1. Global Settings → Use Instrument Hours** on (the default), the Toolkit moves them to the regular hours of the chart's market. A time nearer the open moves with the open, a time nearer the close moves with the close, and the overnight start stays at 17:00. That covers every session field: the IB, the prior day's high, low, open and value, the overnight session and when its lines go, OVN INVENTORY and its settle, the day type, the RTH VWAP, the TPO session and its periods, the late spike, the profile's Session Time and the alert windows.
 
-| Market | Regular hours (CT) | IB | Close and settle |
-| --- | --- | --- | --- |
-| ES, NQ, YM, RTY, EMD, NKD and their micros | 08:30-15:00 | 08:30-09:30 | 15:00 |
-| CL, MCL, QM, NG, RB, HO | 08:00-13:30 | 08:00-09:00 | 13:30 |
-| GC, MGC | 07:20-12:30 | 07:20-08:20 | 12:30 |
-| SI, SIL | 07:25-12:25 | 07:25-08:25 | 12:25 |
-| HG, MHG | 07:10-12:00 | 07:10-08:10 | 12:00 |
-| PL | 07:20-12:05 | 07:20-08:20 | 12:05 |
-| PA | 07:30-12:00 | 07:30-08:30 | 12:00 |
-| Treasuries, SOFR and currency futures | 07:20-14:00 | 07:20-08:20 | 14:00 |
+| Market | Regular hours (CT) | IB | Close and settle | Minute bars |
+| --- | --- | --- | --- | --- |
+| ES, NQ, YM, RTY, EMD, NKD and their micros | 08:30-15:00 | 08:30-09:30 | 15:00 | 1, 5, 10, 15 or 30 |
+| CL, MCL, QM, NG, RB, HO | 08:00-13:30 | 08:00-09:00 | 13:30 | 1, 5, 10, 15 or 30 |
+| GC, MGC | 07:20-12:30 | 07:20-08:20 | 12:30 | 1, 5 or 10 |
+| SI, SIL | 07:25-12:25 | 07:25-08:25 | 12:25 | 1 or 5 |
+| HG, MHG | 07:10-12:00 | 07:10-08:10 | 12:00 | 1, 5 or 10 |
+| PL | 07:20-12:05 | 07:20-08:20 | 12:05 | 1 or 5 |
+| PA | 07:30-12:00 | 07:30-08:30 | 12:00 | 1, 5, 10, 15 or 30 |
+| Treasuries, SOFR and currency futures | 07:20-14:00 | 07:20-08:20 | 14:00 | 1, 5 or 10 |
 
 Any other market keeps ES's hours: nothing moves. On ES, NQ, YM and RTY the Toolkit is the same as before v1.2.4.
 
+The Toolkit works on the chart's bars, so use a minute bar size the market's open and close fall on (the last column). On longer bars a time that falls inside a bar moves to the next bar: on a 15- or 30-minute GC chart the IB is 07:30-08:30 and the RTH open is the 07:30 bar's open.
+
 - Leave the session fields at their defaults. They stay written in ES's hours, and the Toolkit moves them for you.
-- A field you already typed in the market's own hours moves again: 0720-1230 on GC becomes 06:10-10:00. Put it back to its default, or turn Use Instrument Hours off.
+- A field you already typed in the market's own hours moves again: 0720-1230 on GC becomes 06:10-10:00. Retype it in ES's hours: the default, if it was gold's version of the default, or 0830-1000 for an IB you typed as 0720-0850.
 - A field you changed on purpose moves the same way: an IB Calc Period of 0830-1000 is 07:20-08:50 on GC.
-- Turn **Use Instrument Hours** off to run every field as typed on every market, as before v1.2.4.
+- Turn **Use Instrument Hours** off to run every field as typed on every market, as before v1.2.4. The regular hours then stay 08:30-15:00 too, and no setting changes them: on GC the settle OVN INVENTORY compares against stays the 15:00 close, and the RTH open and the day type stay on 08:30-15:00.
 
 ## 7. Updating
 
@@ -222,7 +224,7 @@ NinjaTrader has no auto-update. When a new version is posted:
 | Chart is slow on NQ or another big-range symbol | Set **Profile Row Scale** higher (for example 10x), or use a shorter profile period. |
 | Older profiles or structures disappear | **20. NinjaTrader Limits** removes the oldest items first so the chart never crashes. Raise the limits if your PC can handle it. |
 | Alerts fire twice | The Toolkit is on two charts of the same instrument with alerts on. Turn alerts off on one. |
-| IB, pd lines or settle at odd times on GC or CL | Leave the session fields at their defaults with **Use Instrument Hours** on. A field typed in the market's own hours (0720-1230 on GC) moves again. |
+| IB, pd lines or settle at odd times on GC or CL | Leave the session fields at their defaults with **Use Instrument Hours** on. A field typed in the market's own hours (0720-1230 on GC) moves again: retype it in ES's hours. On 15- or 30-minute GC bars the IB starts at 07:30: use 5- or 10-minute bars. |
 
 ## License
 

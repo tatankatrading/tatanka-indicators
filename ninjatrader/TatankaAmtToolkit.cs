@@ -3937,7 +3937,7 @@ public int vwap_end_h { get; set; }
 public int vwap_end_m { get; set; }
 [Display(Name="Alert VWAP Cross", GroupName="7. RTH VWAP", Order=113)]
 public bool vwap_alert { get; set; }
-[Display(Name="Show RTH Open (8:30)", GroupName="8. Daily & Weekly Open", Order=114)]
+[Display(Name="Show RTH Open", GroupName="8. Daily & Weekly Open", Order=114)]
 public bool cc_showOpen { get; set; }
 [XmlIgnore]
 [Display(Name="RTH Open Color", GroupName="8. Daily & Weekly Open", Order=115)]
