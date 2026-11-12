@@ -703,10 +703,15 @@ namespace TatankaTrading.AmtToolkit
             double poc = p.Stats(.68).Poc;
             if (S.npoc_enable && complete && show && MathEx.Valid(poc)) naked.Add(new Naked { Kind = kind, Price = poc, Start = start, Width = width });
         }
+        // Session: the date its Session Time window began, so a window through midnight (1700-1600) is one profile
         private DateTime ProfileKey(Bar b)
         {
             DateTime d = MathEx.TradingDate(b.Start);
-            return S.mvp_tf_mode == "Weekly" ? MathEx.Week(d) : S.mvp_tf_mode == "Monthly" ? MathEx.Month(d) : S.mvp_tf_mode == "Yearly" ? new DateTime(d.Year, 1, 1) : b.Start.Date;
+            if (S.mvp_tf_mode == "Weekly") return MathEx.Week(d);
+            if (S.mvp_tf_mode == "Monthly") return MathEx.Month(d);
+            if (S.mvp_tf_mode == "Yearly") return new DateTime(d.Year, 1, 1);
+            string a = S.mvp_sess_time.Split(':')[0].Split('-')[0];
+            return b.Start.AddMinutes(-(int.Parse(a.Substring(0, 2)) * 60 + int.Parse(a.Substring(2, 2)))).Date;
         }
         private List<Bar> Aggregate(IList<Bar> input, int size)
         {
@@ -1014,7 +1019,7 @@ namespace TatankaTrading.AmtToolkit
                 else if (dailyAtr > 0 && ibRange / dailyAtr > .5 && !bu && !bd) candidate = "Normal Day";
                 else if (bu) { candidate = iu || ext > 1.2 || cvh ? "Normal Variation (Up)" : "Normal Day (Balance)"; color = candidate.Contains("Up") ? AmtPalette.Lime : AmtPalette.Gray; }
                 else if (bd) { candidate = id || ext > 1.2 || cvl ? "Normal Variation (Down)" : "Normal Day (Balance)"; color = candidate.Contains("Down") ? AmtPalette.Maroon : AmtPalette.Gray; }
-                else if (!MathEx.InSession(b.Start, "0830-0930") || MathEx.Valid(ibH)) candidate = "Non-Trend Day";
+                else if (!MathEx.InSession(b.Start, S.ib_session) || MathEx.Valid(ibH)) candidate = "Non-Trend Day";
                 else real = false;
             }
             if (real) { auction = true; dayType = candidate; dayColor = color; }
