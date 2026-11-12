@@ -26,7 +26,7 @@ The Tatanka AMT Toolkit puts a complete Auction Market Theory read on one chart.
 3. Pick the zip and confirm. NinjaTrader compiles it and says the import succeeded.
 4. Open a chart, right-click → **Indicators**, double-click **Tatanka AMT Toolkit**, then **OK**.
 
-The first load can take a while: the Toolkit loads 1-minute, 30-minute and daily history in the background. Until that's done the chart shows *"Tatanka AMT v1.2.3 — loading chart and secondary history…"*. It also downloads the tick history of the last 5 RTH sessions for the prior day's value (below); the first time on a PC that can add up to a minute.
+The first load can take a while: the Toolkit loads 1-minute, 30-minute and daily history in the background. Until that's done the chart shows *"Tatanka AMT v1.2.4 — loading chart and secondary history…"*. It also downloads the tick history of the last 5 RTH sessions for the prior day's value (below); the first time on a PC that can add up to a minute.
 
 ## 2. Set up the chart
 
@@ -41,7 +41,7 @@ The first load can take a while: the Toolkit loads 1-minute, 30-minute and daily
 
 The Toolkit uses the prices your chart loads, so the merge policy decides where levels from before a contract roll sit. *Merge non back adjusted* keeps them at the prices that actually traded, the same as TradingView's default. *Merge back adjusted* shifts them onto the current contract. After changing it, right-click the chart → **Reload All Historical Data**.
 
-Every session time in the Toolkit is CME exchange time (Central). Leave those inputs at their defaults even if you live in another time zone. The Toolkit shows a warning on the chart if one was changed (**1. Global Settings → Warn if Session Times Were Changed**).
+Every session time in the Toolkit is CME exchange time (Central), written for ES's regular hours (08:30-15:00 CT). Leave those inputs at their defaults, even if you live in another time zone or chart another market. On another market they move to that market's own regular hours by themselves (**1. Global Settings → Use Instrument Hours**, on by default): on gold (GC) the IB is 07:20-08:20 and the close 12:30, on crude (CL) the IB is 08:00-09:00 and the close 13:30. See [Each market's own hours](#each-markets-own-hours-v124). The Toolkit shows a warning on the chart if a session time was changed (**1. Global Settings → Warn if Session Times Were Changed**).
 
 Tip: once the chart looks right, save it as a template (right-click the chart → **Templates → Save As**) so a new ES or NQ chart opens with the same setup.
 
@@ -52,16 +52,16 @@ The Toolkit is organized around the questions an auction read asks every session
 **Where is value?**
 - Developing volume profile for the session, week (default), month or year, with POC, VAH and VAL. Optional high-volume walls.
 - Prior-day POC, VAH and VAL (RTH session) and prior-month POC, VAH, VAL, high and low.
-- RTH VWAP from the 8:30 CT open (off by default).
+- RTH VWAP from the RTH open, 8:30 CT on ES (off by default).
 
 **Balanced or trending?**
-- Initial Balance (8:30–9:30 CT) with an optional midpoint.
+- Initial Balance, the first hour of RTH (8:30–9:30 CT on ES), with an optional midpoint.
 - Day type, updated through the session: Trend Day, Normal Day, Normal Variation, Neutral Day (center or extreme) or Non-Trend Day. Before the auction develops: Gap Up, Gap Down or Developing.
 - 80% Rule: when the session opens outside the prior day's value area, the value area is shaded; after price holds inside it for 60 minutes, it's marked confirmed.
 
 **Who is trapped?**
 - Overnight inventory versus the prior settlement. When the whole overnight session traded on one side of settlement, the settlement line is marked **TRAP ACTIVE** and the day type shows TRAP.
-- Late spike: the base of a breakout in the last 30 minutes of RTH (14:30–15:00 CT).
+- Late spike: the base of a breakout in the last 30 minutes of RTH (14:30–15:00 CT on ES).
 
 **What is unfinished?**
 - Naked POCs (daily, weekly, monthly), removed once price trades through them.
@@ -69,7 +69,7 @@ The Toolkit is organized around the questions an auction read asks every session
 - Poor highs and lows: a session extreme with two or more TPO periods at the same price.
 
 **Which reference prices matter?**
-- Overnight high and low (removed at 15:00 CT by default), previous day, week and month high and low, the weekly open (Sunday Globex) and the RTH open.
+- Overnight high and low (removed at the RTH close by default, 15:00 CT on ES), previous day, week and month high and low, the weekly open (Sunday Globex) and the RTH open.
 
 **Dashboard** (top right by default): session, day type, pivot bias (price versus your pasted pivot), overnight inventory, open location, daily ATR and ATR used, and 80% Rule status. The header shows **Tatanka AMT v1.0.0** and tatankatrading.com.
 
@@ -138,7 +138,7 @@ Only live alerts are sent; historical loading and Playback are skipped. If Disco
 
 | Group | What's in it |
 | --- | --- |
-| 1. Global Settings | Profile Row Scale, tick size, Force on Top, hide all labels, price-axis tags, session-time warning |
+| 1. Global Settings | Profile Row Scale, tick size, Force on Top, hide all labels, price-axis tags, session-time warning, instrument hours |
 | 2. Daily Levels | Levels link or file, paste box, lines, zones, labels, level alerts |
 | 3. Previous Day High/Low/Open | pdHigh, pdLow, pdOpen |
 | 4. Previous Day Value & 80% Rule | pdPOC, pdVAH, pdVAL, 80% Rule fill and alerts; Value Area % (a fraction: 0.68), Value From Ticks (Sessions) |
@@ -170,7 +170,7 @@ pdPOC, pdVAH and pdVAL come from every trade of the RTH session at one-tick rows
 
 Since v1.2.1 the prior day's profile is drawn from the same ticks at one-tick rows, so its tallest row is pdPOC and its shaded value area ends at pdVAH and pdVAL. That needs **11. Volume Profile → Profile Period** on Session, its **Session Time** on the same hours as the prior day's value (08:30-15:00 CT by default) and the same **Value Area %** in groups 4 and 11. A Weekly, Monthly or Yearly profile shades the whole period's value area, which is not the prior day's. If the ticks arrive after today's session has started (the chart opened mid-session and the download finished after it loaded), today's 80% Rule starts over from that bar on the tick values and its fill so far is cleared; an 80% Rule alert already sent on the 1-minute values stays sent.
 
-Every pd line (pdHigh, pdLow, pdOpen, pdPOC, pdVAH, pdVAL) switches to the session just closed at its close, 15:00 CT by default (since v1.2.2), and that session's profile is redrawn from its ticks at the same moment. Live, the close's ticks take a few seconds to download: the lines and profile come from 1-minute bars until they arrive, then switch to the ticks. From the close to the 17:00 open the new lines start at the close, and the chart keeps the old ones over the day before it. Today's 80% Rule fill, the OPEN row and the day type stay measured against the value in force at today's open.
+Every pd line (pdHigh, pdLow, pdOpen, pdPOC, pdVAH, pdVAL) switches to the session just closed at its close, 15:00 CT by default (12:30 on GC, 13:30 on CL; since v1.2.2), and that session's profile is redrawn from its ticks at the same moment. Live, the close's ticks take a few seconds to download: the lines and profile come from 1-minute bars until they arrive, then switch to the ticks. From the close to the 17:00 open the new lines start at the close, and the chart keeps the old ones over the day before it. Today's 80% Rule fill, the OPEN row and the day type stay measured against the value in force at today's open.
 
 **Value Area %** in this group is a fraction: 0.68 means 68%. Set 0.70 to compare with a 70% volume profile. The **Value Area %** in *11. Volume Profile* is the developing profile's and takes a percent.
 
@@ -178,11 +178,33 @@ Every pd line (pdHigh, pdLow, pdOpen, pdPOC, pdVAH, pdVAL) switches to the sessi
 
 With **11. Volume Profile → Profile Period** on Session or Weekly (the default), the current profile, its POC and value area and the Developing POC, VAH and VAL lines come from every trade, as a tick volume profile builds them, at the Row Scale's rows. The Toolkit downloads the ticks from the start of the current session or week as the chart loads (late in the week that is millions of NQ trades, so the load is slower than before; it waits up to two minutes for them), then takes each trade live. A minute whose ticks are missing or incomplete (not downloaded, the minute or two while the chart loads, a download that took longer than two minutes) uses its 1-minute bar as before. Monthly and Yearly profiles and older weeks use 1-minute bars. **11. Volume Profile → Profile From Ticks** off: 1-minute bars only, as before v1.2.2.
 
+### Each market's own hours (v1.2.4)
+
+The session fields are written for ES's regular hours, 08:30-15:00 CT. With **1. Global Settings → Use Instrument Hours** on (the default), the Toolkit moves them to the regular hours of the chart's market. A time nearer the open moves with the open, a time nearer the close moves with the close, and the overnight start stays at 17:00. That covers every session field: the IB, the prior day's high, low, open and value, the overnight session and when its lines go, OVN INVENTORY and its settle, the day type, the RTH VWAP, the TPO session and its periods, the late spike, the profile's Session Time and the alert windows.
+
+| Market | Regular hours (CT) | IB | Close and settle |
+| --- | --- | --- | --- |
+| ES, NQ, YM, RTY, EMD, NKD and their micros | 08:30-15:00 | 08:30-09:30 | 15:00 |
+| CL, MCL, QM, NG, RB, HO | 08:00-13:30 | 08:00-09:00 | 13:30 |
+| GC, MGC | 07:20-12:30 | 07:20-08:20 | 12:30 |
+| SI, SIL | 07:25-12:25 | 07:25-08:25 | 12:25 |
+| HG, MHG | 07:10-12:00 | 07:10-08:10 | 12:00 |
+| PL | 07:20-12:05 | 07:20-08:20 | 12:05 |
+| PA | 07:30-12:00 | 07:30-08:30 | 12:00 |
+| Treasuries, SOFR and currency futures | 07:20-14:00 | 07:20-08:20 | 14:00 |
+
+Any other market keeps ES's hours: nothing moves. On ES, NQ, YM and RTY the Toolkit is the same as before v1.2.4.
+
+- Leave the session fields at their defaults. They stay written in ES's hours, and the Toolkit moves them for you.
+- A field you already typed in the market's own hours moves again: 0720-1230 on GC becomes 06:10-10:00. Put it back to its default, or turn Use Instrument Hours off.
+- A field you changed on purpose moves the same way: an IB Calc Period of 0830-1000 is 07:20-08:50 on GC.
+- Turn **Use Instrument Hours** off to run every field as typed on every market, as before v1.2.4.
+
 ## 7. Updating
 
 NinjaTrader has no auto-update. When a new version is posted:
 
-1. Compare the dashboard header (**Tatanka AMT v1.2.3**) with the [latest release](https://github.com/TatankaTrading/tatanka-indicators/releases/latest).
+1. Compare the dashboard header (**Tatanka AMT v1.2.4**) with the [latest release](https://github.com/TatankaTrading/tatanka-indicators/releases/latest).
 2. Download the new zip from the same link and import it the same way. Accept the overwrite.
 3. Reload the chart (F5). Your saved settings are kept.
 
@@ -200,6 +222,7 @@ NinjaTrader has no auto-update. When a new version is posted:
 | Chart is slow on NQ or another big-range symbol | Set **Profile Row Scale** higher (for example 10x), or use a shorter profile period. |
 | Older profiles or structures disappear | **20. NinjaTrader Limits** removes the oldest items first so the chart never crashes. Raise the limits if your PC can handle it. |
 | Alerts fire twice | The Toolkit is on two charts of the same instrument with alerts on. Turn alerts off on one. |
+| IB, pd lines or settle at odd times on GC or CL | Leave the session fields at their defaults with **Use Instrument Hours** on. A field typed in the market's own hours (0720-1230 on GC) moves again. |
 
 ## License
 

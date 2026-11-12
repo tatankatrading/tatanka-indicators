@@ -37,7 +37,7 @@ namespace TatankaTrading.AmtToolkit
     {
         public const string Name = "Tatanka AMT Toolkit";
         public const string Short = "Tatanka AMT";
-        public const string Version = "1.2.3";
+        public const string Version = "1.2.4";
         public const string Website = "tatankatrading.com";
     }
 
@@ -56,6 +56,7 @@ namespace TatankaTrading.AmtToolkit
     public sealed class Settings
     {
         public bool tzguard_enable = true;
+        public bool inst_hours = true;
         public string row_scale = "Auto";
         public bool tick_auto = true;
         public double tick_manual_val = 0.25;
@@ -326,6 +327,12 @@ namespace TatankaTrading.AmtToolkit
         public int AlertZoneTicks = 4;
         public int MaxProfileRows = 100000;
         public int MaxStructures = 2000;
+        // Not settings: InstrumentHours.Apply sets them (v1.2.4). The regular hours the engine reads as RTH (the settle,
+        // the RTH open and the day's high and low the day type reads), and the minutes the TPO Session moved to them,
+        // which its TPO periods move by. ES's hours: 0830-1500 and 0, as before.
+        public string RthSession = "0830-1500";
+        public int TpoShift = 0;
+        public Settings Clone() { return (Settings)MemberwiseClone(); }
     }
 }
 
@@ -430,6 +437,121 @@ namespace TatankaTrading.AmtToolkit
             int decimals = 0; double q = tick;
             while (decimals < 8 && Math.Abs(q - Math.Round(q)) > 1e-8) { q *= 10; decimals++; }
             return width.ToString("F" + Math.Min(4, decimals), CultureInfo.InvariantCulture);
+        }
+    }
+    // Each market's regular hours (CT) by NinjaTrader master instrument name (the root), micros with their parent's. The
+    // session fields are written for ES's 08:30-15:00; with Use Instrument Hours on, Apply moves them to the chart
+    // instrument's own (v1.2.4). A root not listed has ES's hours: nothing moves.
+    public static class InstrumentHours
+    {
+        public const int EsOpen = 8 * 60 + 30, EsClose = 15 * 60;
+        private static readonly Dictionary<string, int[]> hours = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+        static InstrumentHours()
+        {
+            Add("08:30", "15:00", "ES", "MES", "NQ", "MNQ", "RTY", "M2K", "YM", "MYM", "EMD", "NKD");   // equity index
+            Add("08:00", "13:30", "CL", "MCL", "QM", "NG", "RB", "HO");                                    // energy
+            Add("07:20", "12:30", "GC", "MGC");                                                            // metals
+            Add("07:25", "12:25", "SI", "SIL");
+            Add("07:10", "12:00", "HG", "MHG");
+            Add("07:20", "12:05", "PL");
+            Add("07:30", "12:00", "PA");
+            Add("07:20", "14:00", "ZT", "ZF", "ZN", "TN", "ZB", "UB", "SR3");                              // interest rates
+            Add("07:20", "14:00", "6E", "M6E", "6B", "6J", "6A", "6C", "6S", "6N", "6M");                  // currencies
+        }
+        private static void Add(string open, string close, params string[] roots)
+        {
+            int[] oc = { Clock(open), Clock(close) };
+            foreach (string root in roots) hours[root] = oc;
+        }
+        private static int Clock(string hm) { return int.Parse(hm.Substring(0, 2)) * 60 + int.Parse(hm.Substring(3, 2)); }
+        // The root's regular hours, open and close in minutes of the day (ES's for a root not listed).
+        public static int[] Of(string root)
+        {
+            int[] oc;
+            return root != null && hours.TryGetValue(root, out oc) ? new[] { oc[0], oc[1] } : new[] { EsOpen, EsClose };
+        }
+        private static int Mod(int m) { return (m % 1440 + 1440) % 1440; }
+        // A CT time (minutes of the day) written for ES's hours, at the same place in open-close: one nearer the open
+        // moves with the open, one nearer the close with the close (CL: the IB 08:30-09:30 is 08:00-09:00, the 15:00 close
+        // 13:30); the overnight (before 07:00, from 16:00) stays.
+        public static int Move(int m, int open, int close)
+        {
+            if (m < 7 * 60 || m >= 16 * 60) return m;
+            return m + (Math.Abs(m - EsOpen) <= Math.Abs(m - EsClose) ? open - EsOpen : close - EsClose);
+        }
+        // A window's start and end moved as a whole: each end on its own, unless that changes the window's order. Two
+        // ends either side of 11:45, closer than the open's and close's moves differ by, would land on the same minute or
+        // past each other (11:00-12:00: 10:30-10:30 on CL, 09:50-09:30 on GC): then both move as its middle does, keeping
+        // its length (CL 10:30-11:30, GC 09:50-10:50).
+        public static void MoveWindow(ref int a, ref int b, int open, int close)
+        {
+            int x = Move(a, open, close), y = Move(b, open, close);
+            if (a == b || ((a < b) == (x < y) && x != y)) { a = x; b = y; return; }
+            int mid = (a + Mod(b - a) / 2) % 1440, d = Move(mid, open, close) - mid;
+            a = Mod(a + d); b = Mod(b + d);
+        }
+        // "HHmm-HHmm" (optionally ":days") moved (MoveWindow); anything else as it is.
+        public static string MoveSession(string v, int open, int close)
+        {
+            if (v == null) return v;
+            int colon = v.IndexOf(':');
+            string[] ends = (colon < 0 ? v : v.Substring(0, colon)).Split('-');
+            if (ends.Length != 2) return v;
+            int[] m = new int[2];
+            for (int i = 0; i < 2; i++)
+            {
+                string e = ends[i].Trim();
+                if (e.Length < 3 || e.Length > 4 || e.Any(c => c < '0' || c > '9')) return v;
+                e = e.PadLeft(4, '0');
+                m[i] = int.Parse(e.Substring(0, 2)) * 60 + int.Parse(e.Substring(2));
+            }
+            MoveWindow(ref m[0], ref m[1], open, close);
+            return Hhmm(m[0]) + "-" + Hhmm(m[1]) + (colon < 0 ? "" : v.Substring(colon));
+        }
+        private static string Hhmm(int m) { return (m / 60).ToString("00", CultureInfo.InvariantCulture) + (m % 60).ToString("00", CultureInfo.InvariantCulture); }
+        // A session's length in hours ("0830-1500": 6.5; one past midnight counts on), null if it doesn't read or is none.
+        private static double? HoursLong(string session)
+        {
+            Match x = Regex.Match(session ?? "", "^([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})");
+            if (!x.Success) return null;
+            int a = int.Parse(x.Groups[1].Value) * 60 + int.Parse(x.Groups[2].Value), b = int.Parse(x.Groups[3].Value) * 60 + int.Parse(x.Groups[4].Value);
+            int len = Mod(b - a);
+            return len == 0 ? (double?)null : len / 60.0;
+        }
+        private static int Start(string session) { string a = session.Split(':')[0].Split('-')[0]; return int.Parse(a.Substring(0, 2)) * 60 + int.Parse(a.Substring(2)); }
+        // The settings as the chart's instrument runs them: with Use Instrument Hours on, on a root whose hours aren't
+        // ES's, a copy with every session field moved to its hours, the RTH VWAP window as one, the end of the overnight
+        // count, a Session Duration that was the Session profile's own length the moved one's, the regular hours themselves
+        // (RthSession) and the TPO periods' shift (TpoShift: the TPO Session's start moved, so its periods fall in it as
+        // on ES). Otherwise the settings as typed. The typed ones are what Warn if Session Times Were Changed checks.
+        public static Settings Apply(Settings s, string root)
+        {
+            int[] oc = Of(root);
+            int o = oc[0], c = oc[1];
+            if (!s.inst_hours || (o == EsOpen && c == EsClose)) return s;
+            Settings r = s.Clone();
+            r.pd_sess_time = MoveSession(s.pd_sess_time, o, c);
+            r.cc_sess_def = MoveSession(s.cc_sess_def, o, c);
+            r.amt_sess = MoveSession(s.amt_sess, o, c);
+            r.amt_del_sess = MoveSession(s.amt_del_sess, o, c);
+            r.ib_session = MoveSession(s.ib_session, o, c);
+            r.ib_stop_time = MoveSession(s.ib_stop_time, o, c);
+            r.ib_alert_time = MoveSession(s.ib_alert_time, o, c);
+            r.mvp_sess_time = MoveSession(s.mvp_sess_time, o, c);
+            r.mvp_alert_time = MoveSession(s.mvp_alert_time, o, c);
+            r.sp_rth_session = MoveSession(s.sp_rth_session, o, c);
+            r.spikeTimeRange = MoveSession(s.spikeTimeRange, o, c);
+            r.tbl_session = MoveSession(s.tbl_session, o, c);
+            r.context_session = MoveSession(s.context_session, o, c);
+            int va = s.vwap_start_h * 60 + s.vwap_start_m, vb = s.vwap_end_h * 60 + s.vwap_end_m;
+            MoveWindow(ref va, ref vb, o, c);
+            r.vwap_start_h = va / 60; r.vwap_start_m = va % 60; r.vwap_end_h = vb / 60; r.vwap_end_m = vb % 60;
+            int inv = Move(s.inv_end_h * 60 + s.inv_end_m, o, c);
+            r.inv_end_h = inv / 60; r.inv_end_m = inv % 60;
+            if (s.mvp_sess_dur == HoursLong(s.mvp_sess_time)) r.mvp_sess_dur = HoursLong(r.mvp_sess_time) ?? s.mvp_sess_dur;
+            r.RthSession = MoveSession("0830-1500", o, c);
+            r.TpoShift = Mod(Start(r.sp_rth_session) - Start(s.sp_rth_session) + 720) - 720;
+            return r;
         }
     }
     public sealed class ProfileStats
@@ -747,7 +869,7 @@ namespace TatankaTrading.AmtToolkit
             double lastPrice = previous != null ? previous.Close : b.Close;
             if (newMonth) rowMult = MathEx.RowMult(S.row_scale, lastPrice, Step);
             RollMacro(m, lastPrice);
-            bool rth = MathEx.InSession(b.Start, "0830-1500"), ib = MathEx.InSession(b.Start, S.ib_session), ovn = MathEx.InSession(b.Start, S.amt_sess);
+            bool rth = MathEx.InSession(b.Start, S.RthSession), ib = MathEx.InSession(b.Start, S.ib_session), ovn = MathEx.InSession(b.Start, S.amt_sess);
             bool pdSession = MathEx.InSession(b.Start, S.pd_sess_time), track = MathEx.InSession(b.Start, S.context_session), table = MathEx.InSession(b.Start, S.tbl_session);
             bool spikeWindow = MathEx.InSession(b.Start, S.spikeTimeRange), spSession = MathEx.InSession(b.Start, S.sp_rth_session);
             // The value area's session just closed (or a new trade date began on an RTH-only chart): the prior day's value
@@ -816,7 +938,7 @@ namespace TatankaTrading.AmtToolkit
                 else { rthH = Max(rthH, b.High); rthL = Min(rthL, b.Low); }
             }
             if (daily != null) { if (!MathEx.Valid(pdH)) pdH = daily.High; if (!MathEx.Valid(pdL)) pdL = daily.Low; }
-            if (!rth && Was("0830-1500"))
+            if (!rth && Was(S.RthSession))
             {
                 settle = previous.Close; settleStart = b.Start; trap = resolved = false;
             }
@@ -835,7 +957,7 @@ namespace TatankaTrading.AmtToolkit
                 else { ibWorkH = Math.Max(ibWorkH, b.High); ibWorkL = Math.Min(ibWorkL, b.Low); }
             }
             if (!ib && Was(S.ib_session)) { ibH = ibWorkH; ibL = ibWorkL; }   // with Enable IB off too: the day type reads it (drawn only when on)
-            if (rth && (!Was("0830-1500") || newDay))
+            if (rth && (!Was(S.RthSession) || newDay))
             {
                 rthStart = b.Start; preH = preL = double.NaN; dayH = b.High; dayL = b.Low; auction = false; otfUp = otfDn = 0;
                 isTrapDay = S.inv_enable && imbalance;
@@ -955,7 +1077,9 @@ namespace TatankaTrading.AmtToolkit
         {
             bool was = Was(S.sp_rth_session), ended = !active && was;
             if (active && !was) { tpo.Clear(); tpoOrder.Clear(); single.RemoveAll(x => x.Live); tpoPeriod = -1; spStep = BlockStep(rowMult); tpoH = tpoL = double.NaN; }
-            int pid = MathEx.Minute(b.Start) / Math.Max(1, S.sp_tpo_minutes);
+            // periods on the clock (:00/:30) on ES's hours; on an instrument's own they move as its TPO Session did
+            // (TpoShift), so they fall in it as on ES: GC's 0830-1500 runs 07:20-12:30, its periods 07:20-07:50... (v1.2.4)
+            int pid = ((MathEx.Minute(b.Start) - S.TpoShift) % 1440 + 1440) % 1440 / Math.Max(1, S.sp_tpo_minutes);
             bool newPeriod = active && pid != tpoPeriod;
             if (active)
             {
@@ -2154,6 +2278,9 @@ namespace NinjaTrader.NinjaScript.Indicators
                     runtimeOwner = this; discord = null;
                     lastMacro = lastPreview = lastLevelsRead = DateTime.MinValue;
                     cfg = ReadSettings(); ValidateSettings(cfg);
+                    // the session fields at the instrument's own hours (Use Instrument Hours, v1.2.4): the engine, the tick
+                    // downloads and the profile's period all run on these; the warning above checked them as typed
+                    cfg = InstrumentHours.Apply(cfg, Instrument.MasterInstrument.Name);
                     central = TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time");
                     appZone = NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo;
                     tickDays = new List<TickDay>(); tickArrived = false;
@@ -2847,6 +2974,7 @@ namespace NinjaTrader.NinjaScript.Indicators
         }
 private void InitializeSettings() {
 tzguard_enable = true;
+inst_hours = true;
 row_scale = "Auto";
 tick_auto = true;
 tick_manual_val = 0.25;
@@ -3122,6 +3250,7 @@ MaxStructures = 2000;
 }
 private Settings ReadSettings() { var s = new Settings();
 s.tzguard_enable = tzguard_enable;
+s.inst_hours = inst_hours;
 s.row_scale = row_scale;
 s.tick_auto = tick_auto;
 s.tick_manual_val = tick_manual_val;
@@ -3515,6 +3644,8 @@ if (s.tzguard_enable && (s.mvp_sess_time != "0830-1500" || s.mvp_alert_time != "
 }
 [Display(Name="Warn if Session Times Were Changed", GroupName="1. Global Settings", Order=7)]
 public bool tzguard_enable { get; set; }
+[Display(Name="Use Instrument Hours", Description="Session fields are written for ES's regular hours (08:30-15:00 CT). On another market they move to its own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close. Off: every field as typed on every market.", GroupName="1. Global Settings", Order=8)]
+public bool inst_hours { get; set; }
 [TypeConverter(typeof(TatankaAmtToolkitOptions))]
 [Display(Name="Profile Row Scale", Description="Ticks per profile row, naked POC bin and single-print block. Auto keeps rows near 0.0035% of price: ES, RTY, CL, GC 1x; YM 2x; NQ 5x. Pick a fixed scale if a symbol loads slowly. Row Size is a floor.", GroupName="1. Global Settings", Order=1)]
 public string row_scale { get; set; }
