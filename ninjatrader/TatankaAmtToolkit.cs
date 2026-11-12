@@ -998,7 +998,10 @@ namespace TatankaTrading.AmtToolkit
         }
         private void Classify(Bar b, double vwap, double dailyAtr)
         {
-            double h = MathEx.Valid(ibH) ? ibH : ovnH, l = MathEx.Valid(ibL) ? ibL : ovnL;
+            // today's IB, once complete; until then the overnight range (an IB Calc Period from 09:00 still held
+            // yesterday's IB at 08:30-08:59, and outside its window read as complete: Non-Trend Day before it began)
+            bool ibToday = MathEx.Valid(ibH) && ibStart >= dayStart;
+            double h = ibToday ? ibH : ovnH, l = ibToday ? ibL : ovnL;
             dayH = Max(dayH, b.High); dayL = Min(dayL, b.Low);
             if (previous != null) { otfUp = b.Low > previous.Low ? otfUp + 1 : 0; otfDn = b.High < previous.High ? otfDn + 1 : 0; }
             string candidate = "DEVELOPING"; uint color = AmtPalette.Gray; bool real = false;
@@ -1019,7 +1022,7 @@ namespace TatankaTrading.AmtToolkit
                 else if (dailyAtr > 0 && ibRange / dailyAtr > .5 && !bu && !bd) candidate = "Normal Day";
                 else if (bu) { candidate = iu || ext > 1.2 || cvh ? "Normal Variation (Up)" : "Normal Day (Balance)"; color = candidate.Contains("Up") ? AmtPalette.Lime : AmtPalette.Gray; }
                 else if (bd) { candidate = id || ext > 1.2 || cvl ? "Normal Variation (Down)" : "Normal Day (Balance)"; color = candidate.Contains("Down") ? AmtPalette.Maroon : AmtPalette.Gray; }
-                else if (!MathEx.InSession(b.Start, S.ib_session) || MathEx.Valid(ibH)) candidate = "Non-Trend Day";
+                else if (ibToday) candidate = "Non-Trend Day";   // the day inside today's IB; held before it starts and while it forms
                 else real = false;
             }
             if (real) { auction = true; dayType = candidate; dayColor = color; }
