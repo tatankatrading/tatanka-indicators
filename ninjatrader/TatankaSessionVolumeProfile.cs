@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Tatanka Trading LLC.
 // This Source Code Form is subject to the Mozilla Public License, v. 2.0.
 // If a copy of the MPL was not distributed with this file, obtain one at https://mozilla.org/MPL/2.0/.
-// Tatanka Session Volume Profile v1.0.0 for NinjaTrader 8 - tatankatrading.com
+// Tatanka Session Volume Profile v1.1.0 for NinjaTrader 8 - tatankatrading.com
 // Source-only, chart-only indicator. No orders, external services, or paid Order Flow APIs.
 // Guide (data, settings, TradingView differences): https://github.com/TatankaTrading/tatanka-indicators/blob/main/docs/Other-Indicators-Guide.md#session-volume-profile
 using System;
@@ -37,6 +37,7 @@ namespace NinjaTrader.NinjaScript.Indicators
         private TimeZoneInfo sessionZone;
         private TimeSpan startTime;
         private TimeSpan endTime;
+        private string windowLabel;   // the window it runs on, when Use Instrument Hours moved it
         private readonly TatankaVpCore.TickCounter tickCounter = new TatankaVpCore.TickCounter();
         private string configurationError;
         private int lastPublishedBar = -1;
@@ -63,6 +64,7 @@ namespace NinjaTrader.NinjaScript.Indicators
                 SessionStart = "08:30";
                 SessionEnd = "15:00";
                 SessionTimeZone = TatankaVpTimeZone.ExchangeTemplate;
+                UseInstrumentHours = true;
                 ValueAreaPercent = 68;
                 ValueAreaMethod = TatankaVpValueAreaMethod.TradingViewStyle;
                 TicksPerRow = 1;
@@ -119,6 +121,7 @@ namespace NinjaTrader.NinjaScript.Indicators
                 lastPublishedBar = -1;
                 lastPublish = DateTime.MinValue;
                 latestPoc = latestVah = latestVal = double.NaN;
+                windowLabel = null;
                 try
                 {
                     if (!Bars.BarsType.IsIntraday)
@@ -136,6 +139,10 @@ namespace NinjaTrader.NinjaScript.Indicators
                         case TatankaVpTimeZone.UTC: sessionZone = TimeZoneInfo.Utc; break;
                         default: sessionZone = Bars.TradingHours.TimeZoneInfo; break;
                     }
+                    // Use Instrument Hours (v1.1.0): a window in Central time moves to the instrument's own regular hours.
+                    if (UseInstrumentHours && sessionZone != null && sessionZone.Id == TatankaVpCore.InstrumentHours.CentralZone
+                        && TatankaVpCore.InstrumentHours.MoveTimes(ref startTime, ref endTime, Instrument.MasterInstrument.Name))
+                        windowLabel = TatankaVpCore.InstrumentHours.Clock(startTime) + "-" + TatankaVpCore.InstrumentHours.Clock(endTime);
                     if (TickSize <= 0 || TicksPerRow < 1 || SessionsToKeep < 1)
                         throw new ArgumentException("Tick size, ticks per row, and session count must be positive.");
                 }
@@ -155,7 +162,7 @@ namespace NinjaTrader.NinjaScript.Indicators
             {
                 string label = "Tatanka SVP";
                 if (ShowInputsInLabel)
-                    label += " (" + SessionStart + "-" + SessionEnd + ", " + SessionTimeZone
+                    label += " (" + (windowLabel ?? (SessionStart + "-" + SessionEnd)) + ", " + SessionTimeZone
                         + ", VA " + ValueAreaPercent.ToString("0.#", CultureInfo.InvariantCulture) + "%, " + Alignment + ")";
                 if (ShowValuesInLabel && !double.IsNaN(latestPoc) && Instrument != null)
                     label += "  POC " + FormatPriceMarker(latestPoc) + "  VAH " + FormatPriceMarker(latestVah)
@@ -371,13 +378,15 @@ namespace NinjaTrader.NinjaScript.Indicators
         public string SessionEnd { get; set; }
         [Display(Name = "Session time zone", Description = "ExchangeTemplate uses the chart's Trading Hours template time zone. For ES/NQ, Central explicitly selects Chicago time with DST.", GroupName = "01. Session", Order = 2)]
         public TatankaVpTimeZone SessionTimeZone { get; set; }
-        [Range(1, 100), Display(Name = "Value area volume (%)", GroupName = "01. Session", Order = 3)]
+        [Display(Name = "Use Instrument Hours", Description = "Session start and end are written for ES's regular hours (08:30-15:00 CT). On another market they move to its own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close. Only a window in Central time moves. Off: as typed on every market.", GroupName = "01. Session", Order = 3)]
+        public bool UseInstrumentHours { get; set; }
+        [Range(1, 100), Display(Name = "Value area volume (%)", GroupName = "01. Session", Order = 4)]
         public double ValueAreaPercent { get; set; }
-        [Display(Name = "Value area method", Description = "TradingViewStyle stops before the next row exceeds the target. AtLeastTarget includes that row.", GroupName = "01. Session", Order = 4)]
+        [Display(Name = "Value area method", Description = "TradingViewStyle stops before the next row exceeds the target. AtLeastTarget includes that row.", GroupName = "01. Session", Order = 5)]
         public TatankaVpValueAreaMethod ValueAreaMethod { get; set; }
-        [Range(1, 1000), Display(Name = "Ticks per row", GroupName = "01. Session", Order = 5)]
+        [Range(1, 1000), Display(Name = "Ticks per row", GroupName = "01. Session", Order = 6)]
         public int TicksPerRow { get; set; }
-        [Range(1, 100), Display(Name = "Sessions to retain", GroupName = "01. Session", Order = 6)]
+        [Range(1, 100), Display(Name = "Sessions to retain", GroupName = "01. Session", Order = 7)]
         public int SessionsToKeep { get; set; }
 
         [Display(Name = "Placement", GroupName = "02. Profile", Order = 0)]
@@ -449,6 +458,86 @@ namespace NinjaTrader.NinjaScript.Indicators
 // BEGIN STANDALONE PROFILE CORE -- also compiled independently by the test harness.
 namespace TatankaVpCore
 {
+    // Each market's regular hours (CT) by NinjaTrader master instrument name (the root), micros with their parent's: the
+    // Tatanka AMT Toolkit's table (v1.2.4), kept here so this file installs on its own. A root not listed has ES's hours.
+    // The session window is written for ES's 08:30-15:00; with Use Instrument Hours on, a window in Central time moves to
+    // the chart instrument's own (v1.1.0).
+    internal static class InstrumentHours
+    {
+        internal const int EsOpen = 8 * 60 + 30, EsClose = 15 * 60;
+        internal const string CentralZone = "Central Standard Time";
+        private static readonly Dictionary<string, int[]> hours = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+
+        static InstrumentHours()
+        {
+            Add("08:30", "15:00", "ES", "MES", "NQ", "MNQ", "RTY", "M2K", "YM", "MYM", "EMD", "NKD");   // equity index
+            Add("08:00", "13:30", "CL", "MCL", "QM", "NG", "RB", "HO");                                    // energy
+            Add("07:20", "12:30", "GC", "MGC");                                                            // metals
+            Add("07:25", "12:25", "SI", "SIL");
+            Add("07:10", "12:00", "HG", "MHG");
+            Add("07:20", "12:05", "PL");
+            Add("07:30", "12:00", "PA");
+            Add("07:20", "14:00", "ZT", "ZF", "ZN", "TN", "ZB", "UB", "SR3");                              // interest rates
+            Add("07:20", "14:00", "6E", "M6E", "6B", "6J", "6A", "6C", "6S", "6N", "6M");                  // currencies
+        }
+
+        private static void Add(string open, string close, params string[] roots)
+        {
+            int[] oc = { Minutes(open), Minutes(close) };
+            foreach (string root in roots) hours[root] = oc;
+        }
+
+        private static int Minutes(string hm) { return int.Parse(hm.Substring(0, 2)) * 60 + int.Parse(hm.Substring(3, 2)); }
+
+        // The root's regular hours, open and close in minutes of the day (ES's for a root not listed).
+        internal static int[] Of(string root)
+        {
+            int[] oc;
+            return root != null && hours.TryGetValue(root, out oc) ? new[] { oc[0], oc[1] } : new[] { EsOpen, EsClose };
+        }
+
+        private static int Mod(int m) { return (m % 1440 + 1440) % 1440; }
+
+        // A CT time (minutes of the day) written for ES's hours, at the same place in open-close: one nearer the open
+        // moves with the open, one nearer the close with the close; the overnight (before 07:00, from 16:00) stays.
+        internal static int Move(int m, int open, int close)
+        {
+            if (m < 7 * 60 || m >= 16 * 60) return m;
+            return m + (Math.Abs(m - EsOpen) <= Math.Abs(m - EsClose) ? open - EsOpen : close - EsClose);
+        }
+
+        // A window's start and end moved as a whole: each end on its own, unless that changes the window's order. Two
+        // ends either side of 11:45 that would land on the same minute or past each other (11:00-12:00: 10:30-10:30 on CL,
+        // 09:50-09:30 on GC) both move as the window's middle does, keeping its length (CL 10:30-11:30, GC 09:50-10:50).
+        internal static void MoveWindow(ref int a, ref int b, int open, int close)
+        {
+            int x = Move(a, open, close), y = Move(b, open, close);
+            if (a == b || ((a < b) == (x < y) && x != y)) { a = x; b = y; return; }
+            int mid = (a + Mod(b - a) / 2) % 1440, d = Move(mid, open, close) - mid;
+            a = Mod(a + d); b = Mod(b + d);
+        }
+
+        // The session window (times of day) at the root's own hours, moved as a whole (MoveWindow), seconds kept. False,
+        // and the window as it is, on a root with ES's hours.
+        internal static bool MoveTimes(ref TimeSpan start, ref TimeSpan end, string root)
+        {
+            int[] oc = Of(root);
+            if (oc[0] == EsOpen && oc[1] == EsClose) return false;
+            int a = start.Hours * 60 + start.Minutes, b = end.Hours * 60 + end.Minutes;
+            MoveWindow(ref a, ref b, oc[0], oc[1]);
+            start = new TimeSpan(a / 60, a % 60, start.Seconds);
+            end = new TimeSpan(b / 60, b % 60, end.Seconds);
+            return true;
+        }
+
+        // "HH:mm", or "HH:mm:ss" with seconds: the window in the chart label.
+        internal static string Clock(TimeSpan t)
+        {
+            string hm = t.Hours.ToString("00", CultureInfo.InvariantCulture) + ":" + t.Minutes.ToString("00", CultureInfo.InvariantCulture);
+            return t.Seconds == 0 ? hm : hm + ":" + t.Seconds.ToString("00", CultureInfo.InvariantCulture);
+        }
+    }
+
     internal static class SessionClock
     {
         internal static TimeSpan ParseTime(string value)

@@ -195,6 +195,8 @@ The session fields are written for ES's regular hours, 08:30-15:00 CT. With **1.
 
 Any other market keeps ES's hours: nothing moves. On ES, NQ, YM and RTY the Toolkit is the same as before v1.2.4.
 
+TPO Profile, Gap Analysis and the Session Volume Profile have the same setting and the same hours since their v1.1.0. See [Each market's own hours](Other-Indicators-Guide.md#each-markets-own-hours) in their guide.
+
 The Toolkit works on the chart's bars, so use a minute bar size the market's open and close fall on (the last column). On longer bars a time that falls inside a bar moves to the next bar: on a 15- or 30-minute GC chart the IB is 07:30-08:30 and the RTH open is the 07:30 bar's open.
 
 - Leave the session fields at their defaults. They stay written in ES's hours, and the Toolkit moves them for you.

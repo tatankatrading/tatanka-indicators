@@ -25,6 +25,24 @@ The AMT Toolkit, TPO Profile, If/Then and 1hr 21 EMA also come in one zip: [Tata
 
 **NinjaTrader 8:** download the zip (don't unzip it), then **Tools → Import → NinjaScript Add-On** and pick the zip. Add the indicator from the chart's **Indicators** window.
 
+## Each market's own hours
+
+TPO Profile, Gap Analysis and the Session Volume Profile have the AMT Toolkit's **Use Instrument Hours** setting on NinjaTrader (since v1.1.0 of each). It is on by default. Their session times are written for ES's regular hours, 08:30-15:00 CT. On another market they move to that market's own regular hours. A time nearer the open moves with the open. A time nearer the close moves with the close. A time before 07:00 or from 16:00 (the overnight) stays.
+
+| Indicator | Setting | What moves |
+| --- | --- | --- |
+| TPO Profile | **Session → Use Instrument Hours** | **Session Time**, with NinjaTrader set to Central time |
+| Gap Analysis | **01. Gap Settings → Use Instrument Hours** | **RTH start** and **RTH end**, each on its own |
+| Session Volume Profile | **01. Session → Use Instrument Hours** | **Session start** and **Session end**, for a window in Central time |
+
+The hours are the AMT Toolkit's. The full table is in the AMT guide: [Each market's own hours](NinjaTrader-Guide.md#each-markets-own-hours-v124). On gold (GC, MGC) 08:30-15:00 runs 07:20-12:30. On crude (CL, MCL) it runs 08:00-13:30. On silver (SI) it runs 07:25-12:25. ES, NQ, YM and RTY keep 08:30-15:00, so nothing changes there. Micros use their parent's hours. A market not in the table keeps ES's hours.
+
+- Leave the session times at their defaults. They stay written in ES's hours, and the indicator moves them for you.
+- A time you typed in the market's own hours moves again: 0720-1230 on GC becomes 0610-1000. Retype it in ES's hours (0830-1500, the default), or turn the setting off.
+- A short window either side of 11:45 whose two ends would meet or cross moves as a whole in TPO Profile and the Session Volume Profile, as in the AMT Toolkit: 11:00-12:00 is 10:30-11:30 on CL. Gap Analysis shows a message on the chart instead. Enter other times there, or turn the setting off.
+- These indicators work on the chart's bars. Use a bar size the market's open and close fall on: 1, 5 or 10 minutes on GC, 1 or 5 on SI.
+- Turn **Use Instrument Hours** off to run every time as typed on every market, as before v1.1.0.
+
 ## TPO Profile
 
 TPO (Market Profile) letters for each 30-minute period of the session, with the POC, the value area and a heatmap gradient from the open to the close. Recent days get full letter detail; older days get an outline.
@@ -32,6 +50,7 @@ TPO (Market Profile) letters for each 30-minute period of the session, with the 
 Settings worth knowing:
 
 - **Session Time / Filter by Time (RTH Only):** the session the profile is built from. On NinjaTrader this is in your **chart's time zone** (0830-1500 is RTH for Central time; use 0930-1600 for Eastern).
+- **Use Instrument Hours** (NinjaTrader, v1.1.0): on by default. Session Time moves to the chart's market: 0830-1500 runs 0720-1230 on GC and 0800-1330 on CL. It moves only with NinjaTrader set to Central time (**Tools → Options → General → Time zone**). In another time zone it stays as typed, so type the market's own hours in your zone. The chart label shows the session it uses. See [Each market's own hours](#each-markets-own-hours).
 - **Block Size (Minutes):** 30 by default, one letter per block.
 - **Auto Row Height / Target Rows Per Day:** sizes the rows from the daily ATR, so ES and NQ both look right without changing settings. Turn Auto off to set rows in ticks.
 - **Days with Letter Detail / Max Polyline Days:** how many days get letters and how many get outlines. Lower them if the chart is slow.
@@ -71,7 +90,7 @@ The 21-period EMA from the 1-hour chart, drawn on any chart timeframe. Change **
 
 ## Gap Analysis
 
-Finds the gap between one RTH session's close and the next RTH open, shades it, and tracks it until price fills it. The default session is 08:30–15:00 Chicago time. On NinjaTrader it's labeled **Tatanka Gap Analysis**.
+Finds the gap between one RTH session's close and the next RTH open, shades it, and tracks it until price fills it. The default session is 08:30–15:00 Chicago time. On NinjaTrader another market uses its own hours (07:20-12:30 on GC, 08:00-13:30 on CL; see [Each market's own hours](#each-markets-own-hours)). On NinjaTrader it's labeled **Tatanka Gap Analysis**.
 
 <p align="center"><img src="images/tradingview-gap-analysis.png" width="480" alt="Gap Analysis on a TradingView ES 10-minute chart: an unfilled gap up below price, two partly filled gaps down above it, and the gap table"></p>
 
@@ -94,6 +113,7 @@ What it draws:
 **Settings worth knowing (NinjaTrader):**
 
 - **RTH start / RTH end (Chicago HHmmss):** `083000` and `150000` by default, in Chicago time whatever your chart's time zone, with daylight saving.
+- **Use Instrument Hours** (v1.1.0): on by default. The RTH times move to the chart's market: a GC gap is the 07:20 open against the prior 12:30 close, a CL gap the 08:00 open against the prior 13:30 close. Each time moves on its own. Times that would meet or cross on a market (`110000` and `120000` on CL) show a message on the chart instead. Enter other times, or turn the setting off. Off: the times run as typed on every market, as in v1.0.0.
 - **Minimum gap size (points):** 0 shows every gap.
 - **Maximum visible gaps (0 = all):** 0 by default. A number shows only the newest gaps on screen; older gaps are still tracked.
 - **Extend unfilled gaps right:** on by default. Off ends each zone at the next gap.
@@ -107,7 +127,7 @@ What it draws:
 - Alerts fire on live data only; loading history doesn't replay them. NinjaTrader calculates **On price change** by default, so a live fill shows before the bar closes.
 - Fill status reflects every bar loaded, so scrolling back doesn't rewind it. Use Playback to watch a gap fill.
 
-**Versus TradingView:** the same rules and defaults. NinjaTrader stamps bars at their close, so on a 1-minute chart the 08:31 bar is the first RTH bar and the 15:00 bar the last; it's the same session. TradingView can draw at most 500 boxes, so it shows the newest 500 gaps (250 when partial fills take two boxes each) and keeps tracking older ones. NinjaTrader has no drawing cap.
+**Versus TradingView:** the same rules and defaults on ES and NQ. TradingView has no Use Instrument Hours yet: it runs 08:30-15:00 on every market. NinjaTrader stamps bars at their close, so on a 1-minute chart the 08:31 bar is the first RTH bar and the 15:00 bar the last; it's the same session. TradingView can draw at most 500 boxes, so it shows the newest 500 gaps (250 when partial fills take two boxes each) and keeps tracking older ones. NinjaTrader has no drawing cap.
 
 ## Level Lines
 
@@ -195,6 +215,7 @@ NinjaTrader 8 only. A volume profile for a custom session window, built from eve
 
 - **Session start / Session end (HH:mm):** 08:30–15:00 by default. The start minute is included and the end excluded. A start later than the end makes an overnight window; the same time for both makes a 24-hour window.
 - **Session time zone:** *ExchangeTemplate* (default) uses the Trading Hours template's time zone. *Central* locks the window to Chicago time (with daylight saving) whatever the template says; *Eastern*, *Chart* and *UTC* are there too.
+- **Use Instrument Hours** (v1.1.0): on by default. A window in Central time moves to the chart's market: 08:30-15:00 runs 07:20-12:30 on GC and 08:00-13:30 on CL. That is *ExchangeTemplate* on a CME Trading Hours template, *Central*, and *Chart* with NinjaTrader set to Central time. A window in *Eastern* or *UTC* stays as typed. The chart label shows the window it uses. Off: the window runs as typed on every market, as in v1.0.0. See [Each market's own hours](#each-markets-own-hours).
 - **Placement:** *SessionRight* (default) gives each session its own profile at its right edge, 20% of the session's width (**Width**). *ChartRightLatest* shows only the latest session, pinned to the chart's right edge and sized to the visible chart; **Chart-right padding** sets the gap.
 - **Ticks per row:** 1 by default. Raise it to group several ticks into each row.
 - **Sessions to retain:** 20 by default. Days to load still limits how many can be drawn.

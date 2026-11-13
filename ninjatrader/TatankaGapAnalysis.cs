@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Tatanka Trading LLC.
 // This Source Code Form is subject to the Mozilla Public License, v. 2.0.
 // If a copy of the MPL was not distributed with this file, obtain one at https://mozilla.org/MPL/2.0/.
-// Tatanka Gap Analysis v1.0.0 for NinjaTrader 8 - tatankatrading.com
+// Tatanka Gap Analysis v1.1.0 for NinjaTrader 8 - tatankatrading.com
 // NinjaTrader 8 desktop indicator. Uses the last RTH chart-bar close, not exchange settlement.
 // Guide (settings, calculation, TradingView differences): https://github.com/TatankaTrading/tatanka-indicators/blob/main/docs/Other-Indicators-Guide.md#gap-analysis
 #region Using declarations
@@ -62,6 +62,7 @@ namespace NinjaTrader.NinjaScript.Indicators
                 EnabledAnalysis = true;
                 RthStart = 83000;
                 RthEnd = 150000;
+                UseInstrumentHours = true;
                 MinimumGapPoints = 0;
                 MaximumGapsToShow = 0;
                 ExtendUnfilledRight = true;
@@ -103,7 +104,12 @@ namespace NinjaTrader.NinjaScript.Indicators
                     {
                         chicagoZone = TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time");
                         applicationZone = NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo;
-                        engine = new GapEngine(start, end, MinimumGapPoints);
+                        // Use Instrument Hours (v1.1.0): the RTH times at the instrument's own regular hours, or why they
+                        // make no session there.
+                        if (UseInstrumentHours)
+                            configurationError = InstrumentHours.Apply(RthStart, RthEnd, Instrument == null ? null : Instrument.MasterInstrument.Name, ref start, ref end);
+                        if (configurationError == null)
+                            engine = new GapEngine(start, end, MinimumGapPoints);
                     }
                     catch (TimeZoneNotFoundException)
                     {
@@ -386,18 +392,21 @@ namespace NinjaTrader.NinjaScript.Indicators
         [Display(Name = "RTH end (Chicago HHmmss)", GroupName = "01. Gap Settings", Order = 2, Description = "Default 15:00:00. Reference price is the last loaded RTH chart-bar close.")]
         public int RthEnd { get; set; }
 
+        [Display(Name = "Use Instrument Hours", GroupName = "01. Gap Settings", Order = 3, Description = "RTH start and end are written for ES's regular hours (08:30-15:00 CT). On another market they move to its own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close. Off: as typed on every market.")]
+        public bool UseInstrumentHours { get; set; }
+
         [NinjaScriptProperty]
         [Range(0.0, double.MaxValue)]
-        [Display(Name = "Minimum gap size (points)", GroupName = "01. Gap Settings", Order = 3)]
+        [Display(Name = "Minimum gap size (points)", GroupName = "01. Gap Settings", Order = 4)]
         public double MinimumGapPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, int.MaxValue)]
-        [Display(Name = "Maximum visible gaps (0 = all)", GroupName = "01. Gap Settings", Order = 4, Description = "Zero displays all eligible gaps intersecting the visible time range. All loaded gaps remain tracked regardless of this display setting.")]
+        [Display(Name = "Maximum visible gaps (0 = all)", GroupName = "01. Gap Settings", Order = 5, Description = "Zero displays all eligible gaps intersecting the visible time range. All loaded gaps remain tracked regardless of this display setting.")]
         public int MaximumGapsToShow { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Extend unfilled gaps right", GroupName = "01. Gap Settings", Order = 5)]
+        [Display(Name = "Extend unfilled gaps right", GroupName = "01. Gap Settings", Order = 6)]
         public bool ExtendUnfilledRight { get; set; }
 
         [NinjaScriptProperty]
@@ -669,6 +678,93 @@ namespace NinjaTrader.NinjaScript.Indicators.TatankaGapInternal
             }
             frame.VisibleGaps.Reverse(); // Newest zones are painted last.
             return frame;
+        }
+    }
+
+    // Each market's regular hours (CT) by NinjaTrader master instrument name (the root), micros with their parent's: the
+    // Tatanka AMT Toolkit's table (v1.2.4), kept here so this file installs on its own. A root not listed has ES's hours.
+    // The RTH times are written for ES's 08:30-15:00; with Use Instrument Hours on they move to the chart instrument's own
+    // (v1.1.0).
+    internal static class InstrumentHours
+    {
+        internal const int EsOpen = 8 * 60 + 30, EsClose = 15 * 60;
+        private static readonly Dictionary<string, int[]> hours = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+
+        static InstrumentHours()
+        {
+            Add("08:30", "15:00", "ES", "MES", "NQ", "MNQ", "RTY", "M2K", "YM", "MYM", "EMD", "NKD");   // equity index
+            Add("08:00", "13:30", "CL", "MCL", "QM", "NG", "RB", "HO");                                    // energy
+            Add("07:20", "12:30", "GC", "MGC");                                                            // metals
+            Add("07:25", "12:25", "SI", "SIL");
+            Add("07:10", "12:00", "HG", "MHG");
+            Add("07:20", "12:05", "PL");
+            Add("07:30", "12:00", "PA");
+            Add("07:20", "14:00", "ZT", "ZF", "ZN", "TN", "ZB", "UB", "SR3");                              // interest rates
+            Add("07:20", "14:00", "6E", "M6E", "6B", "6J", "6A", "6C", "6S", "6N", "6M");                  // currencies
+        }
+
+        private static void Add(string open, string close, params string[] roots)
+        {
+            int[] oc = { Minutes(open), Minutes(close) };
+            foreach (string root in roots)
+                hours[root] = oc;
+        }
+
+        private static int Minutes(string hm)
+        {
+            return int.Parse(hm.Substring(0, 2)) * 60 + int.Parse(hm.Substring(3, 2));
+        }
+
+        // The root's regular hours, open and close in minutes of the day (ES's for a root not listed).
+        internal static int[] Of(string root)
+        {
+            int[] oc;
+            return root != null && hours.TryGetValue(root, out oc) ? new[] { oc[0], oc[1] } : new[] { EsOpen, EsClose };
+        }
+
+        // A CT time (minutes of the day) written for ES's hours, at the same place in open-close: one nearer the open
+        // moves with the open, one nearer the close with the close; the overnight (before 07:00, from 16:00) stays.
+        internal static int Move(int m, int open, int close)
+        {
+            if (m < 7 * 60 || m >= 16 * 60)
+                return m;
+            return m + (Math.Abs(m - EsOpen) <= Math.Abs(m - EsClose) ? open - EsOpen : close - EsClose);
+        }
+
+        // HHmmss moved (Move), the seconds kept.
+        internal static int MoveHhmmss(int hhmmss, int open, int close)
+        {
+            int m = Move(hhmmss / 10000 * 60 + hhmmss / 100 % 100, open, close);
+            return m / 60 * 10000 + m % 60 * 100 + hhmmss % 100;
+        }
+
+        // The RTH start and end (HHmmss, valid and different) at the root's own regular hours, each moved on its own:
+        // null, or why they make no session there. Two times that land on the same time, or past each other, are refused
+        // (11:00-12:00 is 10:30-10:30 on CL, and 09:50-09:30 on GC, a session through the night).
+        internal static string Apply(int rthStart, int rthEnd, string root, ref TimeSpan start, ref TimeSpan end)
+        {
+            int[] oc = Of(root);
+            if (oc[0] == EsOpen && oc[1] == EsClose)
+                return null;
+            int a = MoveHhmmss(rthStart, oc[0], oc[1]), b = MoveHhmmss(rthEnd, oc[0], oc[1]);
+            TimeSpan x, y;
+            GapEngine.TryParseTime(a, out x);
+            GapEngine.TryParseTime(b, out y);
+            string why = x == y ? "the start and end to the same time"
+                : (a < b) != (rthStart < rthEnd) ? "the start and end past each other (" + Clock(a) + "-" + Clock(b) + ")" : null;
+            if (why != null)
+                return "RTH " + Clock(rthStart) + "-" + Clock(rthEnd) + " is no session on " + root + ": its regular hours ("
+                    + Clock(oc[0] / 60 * 10000 + oc[0] % 60 * 100) + "-" + Clock(oc[1] / 60 * 10000 + oc[1] % 60 * 100)
+                    + " CT) move " + why + ". Enter other times, or turn Use Instrument Hours off.";
+            start = x;
+            end = y;
+            return null;
+        }
+
+        // HHmmss as HH:mm.
+        private static string Clock(int hhmmss)
+        {
+            return (hhmmss / 10000).ToString("00", CultureInfo.InvariantCulture) + ":" + (hhmmss / 100 % 100).ToString("00", CultureInfo.InvariantCulture);
         }
     }
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Tatanka Trading LLC.
 // This Source Code Form is subject to the Mozilla Public License, v. 2.0.
 // If a copy of the MPL was not distributed with this file, obtain one at https://mozilla.org/MPL/2.0/.
-// Tatanka TPO Profile v1.0.0 for NinjaTrader 8 - tatankatrading.com
+// Tatanka TPO Profile v1.1.0 for NinjaTrader 8 - tatankatrading.com
 
 #region Using declarations
 using System;
@@ -36,6 +36,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private bool hasLive;
 		private bool liveInSession;
 		private SessionIterator sessionIterator;
+		private string sessionTime;		// the Session Time it runs on (Use Instrument Hours)
 
 		private double tickStep;
 		private double colSeconds;
@@ -58,6 +59,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 
 				FilterByTime				= true;
 				SessionTime					= "0830-1500";
+				UseInstrumentHours			= true;
 				BlockMinutes				= 30;
 				AutoRowHeight				= true;
 				TargetRows					= 80;
@@ -90,6 +92,8 @@ namespace NinjaTrader.NinjaScript.Indicators
 				liveInSession = false;
 				colSeconds = GetBarSeconds();
 				sessionIterator = new SessionIterator(Bars);
+				sessionTime = RunSessionTime(SessionTime, UseInstrumentHours, NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo.Id,
+					Instrument == null ? null : Instrument.MasterInstrument.Name);
 			}
 			else if (State == State.Terminated)
 			{
@@ -171,11 +175,127 @@ namespace NinjaTrader.NinjaScript.Indicators
 			}
 		}
 
+		#region Instrument hours
+		// The Session Time the profile runs on (v1.1.0). Session Time is written for ES's regular hours (08:30-15:00 CT). With
+		// Use Instrument Hours on and NinjaTrader set to Central time, it moves to the chart instrument's own regular hours as
+		// a whole (InstrumentHours.MoveSession): 0830-1500 runs 0720-1230 on GC and 0800-1330 on CL. Off, in another time
+		// zone, or on a market with ES's hours: as typed.
+		private static string RunSessionTime(string typed, bool useInstrumentHours, string zoneId, string root)
+		{
+			int[] oc = InstrumentHours.Of(root);
+			if (!useInstrumentHours || zoneId != InstrumentHours.CentralZone || (oc[0] == InstrumentHours.EsOpen && oc[1] == InstrumentHours.EsClose))
+				return typed;
+			return InstrumentHours.MoveSession(typed, oc[0], oc[1]);
+		}
+
+		// Each market's regular hours (CT) by NinjaTrader master instrument name (the root), micros with their parent's: the
+		// Tatanka AMT Toolkit's table (v1.2.4), kept here so this file installs on its own. A root not listed has ES's hours.
+		private static class InstrumentHours
+		{
+			public const int EsOpen = 8 * 60 + 30, EsClose = 15 * 60;
+			public const string CentralZone = "Central Standard Time";
+			private static readonly Dictionary<string, int[]> hours = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+
+			static InstrumentHours()
+			{
+				Add("08:30", "15:00", "ES", "MES", "NQ", "MNQ", "RTY", "M2K", "YM", "MYM", "EMD", "NKD");	// equity index
+				Add("08:00", "13:30", "CL", "MCL", "QM", "NG", "RB", "HO");									// energy
+				Add("07:20", "12:30", "GC", "MGC");															// metals
+				Add("07:25", "12:25", "SI", "SIL");
+				Add("07:10", "12:00", "HG", "MHG");
+				Add("07:20", "12:05", "PL");
+				Add("07:30", "12:00", "PA");
+				Add("07:20", "14:00", "ZT", "ZF", "ZN", "TN", "ZB", "UB", "SR3");							// interest rates
+				Add("07:20", "14:00", "6E", "M6E", "6B", "6J", "6A", "6C", "6S", "6N", "6M");				// currencies
+			}
+
+			private static void Add(string open, string close, params string[] roots)
+			{
+				int[] oc = { Clock(open), Clock(close) };
+				foreach (string root in roots)
+					hours[root] = oc;
+			}
+
+			private static int Clock(string hm)
+			{
+				return int.Parse(hm.Substring(0, 2)) * 60 + int.Parse(hm.Substring(3, 2));
+			}
+
+			// The root's regular hours, open and close in minutes of the day (ES's for a root not listed).
+			public static int[] Of(string root)
+			{
+				int[] oc;
+				return root != null && hours.TryGetValue(root, out oc) ? new[] { oc[0], oc[1] } : new[] { EsOpen, EsClose };
+			}
+
+			private static int Mod(int m)
+			{
+				return (m % 1440 + 1440) % 1440;
+			}
+
+			// A CT time (minutes of the day) written for ES's hours, at the same place in open-close: one nearer the open moves
+			// with the open, one nearer the close with the close; the overnight (before 07:00, from 16:00) stays.
+			public static int Move(int m, int open, int close)
+			{
+				if (m < 7 * 60 || m >= 16 * 60)
+					return m;
+				return m + (Math.Abs(m - EsOpen) <= Math.Abs(m - EsClose) ? open - EsOpen : close - EsClose);
+			}
+
+			// A window's start and end moved as a whole: each end on its own, unless that changes the window's order. Two ends
+			// either side of 11:45 that would land on the same minute or past each other (11:00-12:00: 10:30-10:30 on CL,
+			// 09:50-09:30 on GC) both move as the window's middle does, keeping its length (CL 10:30-11:30, GC 09:50-10:50).
+			public static void MoveWindow(ref int a, ref int b, int open, int close)
+			{
+				int x = Move(a, open, close), y = Move(b, open, close);
+				if (a == b || ((a < b) == (x < y) && x != y))
+				{
+					a = x;
+					b = y;
+					return;
+				}
+				int mid = (a + Mod(b - a) / 2) % 1440, d = Move(mid, open, close) - mid;
+				a = Mod(a + d);
+				b = Mod(b + d);
+			}
+
+			// "HHmm-HHmm" (optionally ":days") moved (MoveWindow); anything else as it is.
+			public static string MoveSession(string v, int open, int close)
+			{
+				if (v == null)
+					return v;
+				int colon = v.IndexOf(':');
+				string[] ends = (colon < 0 ? v : v.Substring(0, colon)).Split('-');
+				if (ends.Length != 2)
+					return v;
+				int[] m = new int[2];
+				for (int i = 0; i < 2; i++)
+				{
+					string e = ends[i].Trim();
+					if (e.Length < 3 || e.Length > 4)
+						return v;
+					foreach (char c in e)
+						if (c < '0' || c > '9')
+							return v;
+					e = e.PadLeft(4, '0');
+					m[i] = int.Parse(e.Substring(0, 2)) * 60 + int.Parse(e.Substring(2));
+				}
+				MoveWindow(ref m[0], ref m[1], open, close);
+				return Hhmm(m[0]) + "-" + Hhmm(m[1]) + (colon < 0 ? "" : v.Substring(colon));
+			}
+
+			private static string Hhmm(int m)
+			{
+				return (m / 60).ToString("00", CultureInfo.InvariantCulture) + (m % 60).ToString("00", CultureInfo.InvariantCulture);
+			}
+		}
+		#endregion
+
 		#region Session / bins
 		private bool IsInSession(DateTime t)
 		{
 			int startMin, endMin;
-			if (!ParseSession(SessionTime, out startMin, out endMin))
+			if (!ParseSession(sessionTime, out startMin, out endMin))
 				return true;
 
 			// (start, end] on bar close time
@@ -189,7 +309,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private DateTime GetSessionOpen(DateTime t)
 		{
 			int startMin, endMin;
-			ParseSession(SessionTime, out startMin, out endMin);
+			ParseSession(sessionTime, out startMin, out endMin);
 			double now = t.TimeOfDay.TotalMinutes;
 			DateTime day = t.Date;
 			if (startMin > endMin && now <= endMin)	// overnight window, after-midnight part
@@ -682,7 +802,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 
 		public override string DisplayName
 		{
-			get { return string.Format("TPO Profile ({0}m, {1})", BlockMinutes, FilterByTime ? SessionTime : "all"); }
+			get { return string.Format("TPO Profile ({0}m, {1})", BlockMinutes, FilterByTime ? (sessionTime ?? SessionTime) : "all"); }
 		}
 
 		#region Properties
@@ -694,23 +814,26 @@ namespace NinjaTrader.NinjaScript.Indicators
 		[Display(Name = "Session Time", Description = "HHmm-HHmm in chart time, e.g. 0830-1500", GroupName = "Session", Order = 2)]
 		public string SessionTime { get; set; }
 
+		[Display(Name = "Use Instrument Hours", Description = "Session Time is written for ES's regular hours (08:30-15:00 CT). On another market it moves to its own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close. It moves only with NinjaTrader set to Central time. Off: as typed on every market.", GroupName = "Session", Order = 3)]
+		public bool UseInstrumentHours { get; set; }
+
 		[NinjaScriptProperty]
 		[Range(5, 240)]
-		[Display(Name = "Block Size (Minutes)", GroupName = "Session", Order = 3)]
+		[Display(Name = "Block Size (Minutes)", GroupName = "Session", Order = 4)]
 		public int BlockMinutes { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Auto Row Height", GroupName = "Session", Order = 4)]
+		[Display(Name = "Auto Row Height", GroupName = "Session", Order = 5)]
 		public bool AutoRowHeight { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(15, 100)]
-		[Display(Name = "Target Rows Per Day (Auto)", GroupName = "Session", Order = 5)]
+		[Display(Name = "Target Rows Per Day (Auto)", GroupName = "Session", Order = 6)]
 		public int TargetRows { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, 100)]
-		[Display(Name = "Row Height (Ticks, Manual)", GroupName = "Session", Order = 6)]
+		[Display(Name = "Row Height (Ticks, Manual)", GroupName = "Session", Order = 7)]
 		public int RowHeightTicks { get; set; }
 
 		[NinjaScriptProperty]
