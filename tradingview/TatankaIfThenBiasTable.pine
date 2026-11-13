@@ -1,0 +1,240 @@
+//@version=6
+// © TatankaTrading
+// This source code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// If/Then Bias Table — paste the whole block once, it parses the rows and tracks live.
+// Block format, one row per line:  BIAS|LO|HI|TEXT
+//   BIAS : U=up(green)  V=value(amber)  N=neutral(gray)  D=down(red)  P=pivot(yellow, fixed)
+//   LO/HI: numbers.  9999999 = open top ("above X").  0 = open bottom ("below X").
+//   TEXT : the conditional. May contain → and – , just not the "|" delimiter.
+//          Use \n (backslash-n) inside TEXT to force a line break, e.g. trigger\n[structural].
+//   Lines starting with # are ignored.
+indicator("If/Then Bias Table", overlay = true, max_lines_count = 100, max_labels_count = 100, max_boxes_count = 100)
+
+
+// ============================================================================
+// INPUTS
+// ============================================================================
+g_gen = "═══ General ═══"
+i_label     = input.string("ES", "Instrument label", group = g_gen)
+i_src       = input.source(close, "Price source", group = g_gen, tooltip = "What 'where are we' reads. close updates live on the last bar each tick.")
+i_posStr    = input.string("Middle Right", "Table position", options = ["Top Right","Middle Right","Bottom Right","Top Left","Middle Left","Bottom Left"], group = g_gen)
+i_sizeStr   = input.string("Normal", "Text size", options = ["Tiny","Small","Normal","Large"], group = g_gen)
+i_showLines = input.bool(false, "Plot boundary lines on chart", group = g_gen, tooltip = "Draws a level line at each row's Lo (skips Lo = 0).")
+i_lineWidth = input.int(1, "Boundary line width", minval = 1, maxval = 5, group = g_gen, tooltip = "Thickness of the plotted boundary lines.")
+i_lineStyle = input.string("Dashed", "Boundary line style", options = ["Solid","Dashed","Dotted"], group = g_gen)
+i_lineColor = input.string("Position", "Line/label color", options = ["Bias","Position"], group = g_gen, tooltip = "Position = auto by where the level sits vs price: above = resistance, below = support, within the ATR band = neutral grey (not yet resolved). Bias = the U/V/N/D color you typed per row.")
+i_atrLen    = input.int(14, "ATR length (Position band, daily)", minval = 1, group = g_gen, tooltip = "Length of the daily ATR used to size the neutral band in Position color mode and the optional line zones. Pulled from the daily timeframe regardless of chart timeframe.")
+i_atrPct    = input.float(10, "ATR band threshold (%)", minval = 0, step = 5, group = g_gen, tooltip = "Position mode. A level within this % of the 14-day ATR from price shows neutral grey instead of committing to support/resistance.")
+i_showZones = input.bool(false, "Plot ATR zones around lines", group = g_gen, tooltip = "Fills a band on each side of the Lo line. Width = daily ATR × Zone ATR %.")
+i_zonePct   = input.float(10, "Zone ATR % (each side)", minval = 0, step = 1, group = g_gen, tooltip = "How wide the zone is on each side of the line, as a percent of the daily ATR. Example: line 50, ATR 20, 5% → zone 49–51.")
+i_zoneOpac  = input.int(85, "Zone fill opacity", minval = 0, maxval = 100, group = g_gen, tooltip = "Transparency of the zone fill. 100 = invisible, 0 = solid. Inactive rows are a bit more faded.")
+i_colAbove  = input.color(color.rgb(168,68,64), "Position: above price (resistance)", group = g_gen, tooltip = "Position mode color when the level sits above price.")
+i_colBelow  = input.color(color.rgb(99,153,34), "Position: below price (support)", group = g_gen, tooltip = "Position mode color when the level sits below price.")
+i_colWithin = input.color(color.rgb(136,135,128), "Position: within ATR band (neutral)", group = g_gen, tooltip = "Position mode color when price is inside the ATR band around the level — level unresolved.")
+i_lineLabels = input.bool(false, "Label boundary lines", group = g_gen, tooltip = "Prints text on each line — plain text, no box, like a manual horizontal-line label.")
+i_labelWhat = input.string("Text", "Line label content", options = ["Text","Price","Price + Text"], group = g_gen, tooltip = "Text = the row's if/then conditional. Price = the Lo value. Price + Text = both.")
+i_wrapChars = input.int(28, "Line label wrap width (chars, 0 = off)", minval = 0, maxval = 120, group = g_gen, tooltip = "Breaks the label at the nearest word boundary once a line hits this many chars. 0 = single long line. Lower it if labels still run off on mobile. Manual \\n breaks are always kept.")
+i_labelOff  = input.int(50, "Line label offset (bars right of last candle)", minval = 0, maxval = 500, group = g_gen, tooltip = "Right-aligned labels are placed this many bars to the right of the last candle. Bump it up until they land at the right edge / bottom-of-range zone for your usual zoom.")
+i_labelBg   = input.bool(false, "Label background", group = g_gen, tooltip = "Draws a filled plate behind each label (uses the table background color). Off = plain text only.")
+i_showTable = input.bool(true, "Show table", group = g_gen, tooltip = "Turn off if you want the lines + labels to carry the info instead.")
+
+
+g_style = "═══ Table style ═══"
+i_bgColor   = input.color(color.new(#060606, 0), "Background color", group = g_style, tooltip = "Base cell color. Use the opacity slider in this picker to set background transparency.")
+i_hiOpacity = input.int(25, "Active-row opacity", minval = 0, maxval = 100, group = g_style, tooltip = "How strong the highlighted row's color fill is. 0 = faint, 100 = solid.")
+i_borderCol = input.color(color.new(#060606, 0), "Border color", group = g_style)
+
+
+g_block = "═══ If/Then block ═══"
+i_block = input.text_area("U|5050|9999999|Accepts above 5050 → continuation, next target 5085\nV|5005|5050|Above pivot, holding value → grind higher\nP|4995|5005|Pivot ~5000 — the day's reference\nD|4960|4995|Below pivot, no reclaim → 4960 support in play\nD|0|4960|Below 4960 → range break, downside opens up", "Rows  (BIAS|LO|HI|TEXT)", group = g_block, tooltip = "One row per line:\nBIAS|LO|HI|TEXT\nBIAS: U=up  V=value  N=neutral  D=down  P=pivot (fixed yellow)\nLO/HI numbers; 9999999 = open top, 0 = open bottom.\nUse \\n inside TEXT to force a line break.\n# at line start = comment.")
+
+
+// ============================================================================
+// HELPERS
+// ============================================================================
+biasColor(string c) =>
+    c == "U" ? color.rgb(99,153,34) : c == "V" ? color.rgb(186,117,23) : c == "D" ? color.rgb(168,68,64) : c == "P" ? color.rgb(235,208,52) : color.rgb(136,135,128)
+
+
+// Position color: level above price = resistance, below = support,
+// within the ATR band = neutral grey (level not yet resolved).
+posColor(float level, float price, float buf) =>
+    level > price + buf ? i_colAbove : level < price - buf ? i_colBelow : i_colWithin
+
+
+rangeStr(float lo, float hi) =>
+    hi > 1000000 ? str.tostring(lo, "#.##") + "+" : lo <= 0 ? "<" + str.tostring(hi, "#.##") : str.tostring(lo, "#.##") + "–" + str.tostring(hi, "#.##")
+
+
+num(string s) =>
+    str.tonumber(str.replace_all(s, " ", ""))
+
+
+// Word-wrap that respects hard line breaks.
+// First converts the literal \n token (backslash-n, as pasted) into real
+// newlines, then wraps each hard line independently so a manual break between
+// e.g. the trigger and the [structural] line is preserved. maxChars = 0 keeps
+// each hard line on a single row (no soft wrap). A single word longer than
+// maxChars is not split; it overflows on its own line.
+wrapText(string s, int maxChars) =>
+    s0 = str.replace_all(s, "\\n", "\n")
+    string outStr = ""
+    hardLines = str.split(s0, "\n")
+    if array.size(hardLines) > 0
+        for hi = 0 to array.size(hardLines) - 1
+            seg = array.get(hardLines, hi)
+            string segOut = ""
+            if maxChars <= 0
+                segOut := seg
+            else
+                words = str.split(seg, " ")
+                string curLine = ""
+                if array.size(words) > 0
+                    for wi = 0 to array.size(words) - 1
+                        w = array.get(words, wi)
+                        if str.length(curLine) == 0
+                            curLine := w
+                        else if str.length(curLine) + str.length(w) + 1 <= maxChars
+                            curLine := curLine + " " + w
+                        else
+                            segOut := segOut + (str.length(segOut) > 0 ? "\n" : "") + curLine
+                            curLine := w
+                    segOut := segOut + (str.length(segOut) > 0 ? "\n" : "") + curLine
+            outStr := outStr + (str.length(outStr) > 0 ? "\n" : "") + segOut
+    outStr
+
+
+posConst = i_posStr == "Top Right" ? position.top_right : i_posStr == "Middle Right" ? position.middle_right : i_posStr == "Bottom Right" ? position.bottom_right : i_posStr == "Top Left" ? position.top_left : i_posStr == "Middle Left" ? position.middle_left : position.bottom_left
+txtSize  = i_sizeStr == "Tiny" ? size.tiny : i_sizeStr == "Small" ? size.small : i_sizeStr == "Large" ? size.large : size.normal
+lineStyleConst = i_lineStyle == "Solid" ? line.style_solid : i_lineStyle == "Dotted" ? line.style_dotted : line.style_dashed
+
+
+atrVal = request.security(syminfo.tickerid, "D", ta.atr(i_atrLen)[1], lookahead = barmerge.lookahead_off)
+zoneBand = na(atrVal) ? 0.0 : atrVal * i_zonePct / 100.0
+
+
+// ============================================================================
+// PARSE + TABLE  (last bar, re-evaluated every realtime tick)
+// ============================================================================
+var table   t       = na
+var line[]  zlines  = array.new_line()
+var label[] zlabels = array.new_label()
+var box[]   zboxes  = array.new_box()
+
+
+if barstate.islast
+    // ─── clear previous boundary lines + labels + zones ───
+    if array.size(zlines) > 0
+        for li = 0 to array.size(zlines) - 1
+            line.delete(array.get(zlines, li))
+        array.clear(zlines)
+    if array.size(zlabels) > 0
+        for li = 0 to array.size(zlabels) - 1
+            label.delete(array.get(zlabels, li))
+        array.clear(zlabels)
+    if array.size(zboxes) > 0
+        for li = 0 to array.size(zboxes) - 1
+            box.delete(array.get(zboxes, li))
+        array.clear(zboxes)
+
+
+    // ─── parse the pasted block into row arrays ───
+    lines = str.split(i_block, "\n")
+    aLo = array.new_float()
+    aHi = array.new_float()
+    aBc = array.new_string()
+    aTx = array.new_string()
+
+
+    if array.size(lines) > 0
+        for i = 0 to array.size(lines) - 1
+            ln = array.get(lines, i)
+            if str.length(ln) > 0
+                if str.substring(ln, 0, 1) != "#"
+                    parts = str.split(ln, "|")
+                    if array.size(parts) >= 4
+                        bcRaw = str.upper(array.get(parts, 0))
+                        bc    = str.length(bcRaw) > 0 ? str.substring(bcRaw, 0, 1) : "N"
+                        lo    = num(array.get(parts, 1))
+                        hi    = num(array.get(parts, 2))
+                        tx    = array.get(parts, 3)
+                        if array.size(parts) > 4
+                            for k = 4 to array.size(parts) - 1
+                                tx := tx + "|" + array.get(parts, k)
+                        // Convert the literal \n token into a real newline so both
+                        // the table cell and the chart labels break where intended.
+                        tx := str.replace_all(tx, "\\n", "\n")
+                        if not na(lo)
+                            if not na(hi)
+                                array.push(aLo, lo)
+                                array.push(aHi, hi)
+                                array.push(aBc, bc)
+                                array.push(aTx, tx)
+
+
+    cnt = array.size(aLo)
+    px  = i_src
+
+
+    // ─── active row = band containing price, else nearest band ───
+    activeRow = -1
+    bestDist  = 1e18
+    if cnt > 0
+        for i = 0 to cnt - 1
+            lo = array.get(aLo, i)
+            hi = array.get(aHi, i)
+            d  = px > hi ? px - hi : px < lo ? lo - px : 0.0
+            if d < bestDist
+                bestDist  := d
+                activeRow := i
+
+
+    // ─── optional boundary lines + ATR zones + labels at each Lo ───
+    // Active row gets full color; others dim. Keeps the "you are here"
+    // cue alive when the table is switched off.
+    if (i_showLines or i_lineLabels or i_showZones) and cnt > 0
+        for i = 0 to cnt - 1
+            lo = array.get(aLo, i)
+            if lo > 0
+                isA  = i == activeRow
+                braw = array.get(aBc, i)
+                bcol = braw == "P" ? biasColor("P") : (i_lineColor == "Position" ? posColor(lo, px, atrVal * i_atrPct / 100.0) : biasColor(braw))
+                lcol = isA ? color.new(bcol, 0)  : color.new(bcol, 45)
+                tcol = isA ? color.new(bcol, 0)  : color.new(bcol, 30)
+                lw   = i_lineWidth
+                if i_showZones and zoneBand > 0
+                    zop = isA ? i_zoneOpac : math.min(100, i_zoneOpac + 8)
+                    array.push(zboxes, box.new(bar_index, lo + zoneBand, bar_index + 1, lo - zoneBand, xloc = xloc.bar_index, extend = extend.both, border_color = color.new(bcol, 100), border_width = 1, bgcolor = color.new(bcol, zop)))
+                if i_showLines
+                    array.push(zlines, line.new(bar_index, lo, bar_index + 1, lo, xloc = xloc.bar_index, extend = extend.both, color = lcol, width = lw, style = lineStyleConst))
+                if i_lineLabels
+                    ltxt = i_labelWhat == "Price" ? str.tostring(lo, "#.##") : i_labelWhat == "Price + Text" ? str.tostring(lo, "#.##") + " - " + wrapText(array.get(aTx, i), i_wrapChars) : wrapText(array.get(aTx, i), i_wrapChars)
+                    array.push(zlabels, label.new(bar_index + i_labelOff, lo, ltxt, xloc = xloc.bar_index, style = label.style_label_lower_right, color = i_labelBg ? i_bgColor : color.new(color.black, 100), textcolor = tcol, size = txtSize, textalign = text.align_right))
+
+
+    // ─── (re)build table ───
+    if i_showTable
+        if not na(t)
+            table.delete(t)
+        t := table.new(posConst, 3, cnt + 1, border_width = 1, border_color = i_borderCol, frame_width = 1, frame_color = i_borderCol)
+
+
+        hdrCol = activeRow >= 0 ? biasColor(array.get(aBc, activeRow)) : color.gray
+        table.cell(t, 0, 0, "",                            bgcolor = i_bgColor)
+        table.cell(t, 1, 0, str.tostring(px, "#.##"),      text_color = color.white, text_size = txtSize, bgcolor = hdrCol,    text_halign = text.align_center)
+        table.cell(t, 2, 0, i_label + "  if / then",       text_color = color.white, text_size = txtSize, bgcolor = i_bgColor, text_halign = text.align_left)
+
+
+        if cnt > 0
+            for i = 0 to cnt - 1
+                isA  = i == activeRow
+                bcol = biasColor(array.get(aBc, i))
+                rbg  = isA ? color.new(bcol, 100 - i_hiOpacity) : i_bgColor
+                tcol = isA ? color.white : color.new(color.silver, 30)
+                table.cell(t, 0, i + 1, isA ? "►" : "",                              text_color = bcol, text_size = txtSize, bgcolor = rbg, text_halign = text.align_center)
+                table.cell(t, 1, i + 1, rangeStr(array.get(aLo, i), array.get(aHi, i)), text_color = bcol, text_size = txtSize, bgcolor = rbg, text_halign = text.align_right)
+                table.cell(t, 2, i + 1, array.get(aTx, i),                            text_color = tcol, text_size = txtSize, bgcolor = rbg, text_halign = text.align_left)
+    else
+        if not na(t)
+            table.delete(t)
+            t := na
