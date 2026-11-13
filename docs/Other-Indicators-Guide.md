@@ -33,7 +33,7 @@ TPO Profile, Gap Analysis and the Session Volume Profile have the AMT Toolkit's 
 | --- | --- | --- |
 | TPO Profile | **Session → Use Instrument Hours** | **Session Time**, in your chart's time zone |
 | Gap Analysis | **01. Gap Settings → Use Instrument Hours** | **RTH start** and **RTH end**, each on its own |
-| Session Volume Profile | **01. Session → Use Instrument Hours** | **Session start** and **Session end**, for a window in Central time |
+| Session Volume Profile | **01. Session → Use Instrument Hours** | **Session start** and **Session end**, in the Session time zone |
 
 The hours are the AMT Toolkit's. The full table is in the AMT guide: [Each market's own hours](NinjaTrader-Guide.md#each-markets-own-hours-v124). On gold (GC, MGC) 08:30-15:00 runs 07:20-12:30. On crude (CL, MCL) it runs 08:00-13:30. On silver (SI) it runs 07:25-12:25. ES, NQ, YM and RTY keep 08:30-15:00, so nothing changes there. Micros use their parent's hours. A market not in the table keeps ES's hours.
 
@@ -215,7 +215,7 @@ NinjaTrader 8 only. A volume profile for a custom session window, built from eve
 
 - **Session start / Session end (HH:mm):** 08:30–15:00 by default. The start minute is included and the end excluded. A start later than the end makes an overnight window; the same time for both makes a 24-hour window.
 - **Session time zone:** *ExchangeTemplate* (default) uses the Trading Hours template's time zone. *Central* locks the window to Chicago time (with daylight saving) whatever the template says; *Eastern*, *Chart* and *UTC* are there too.
-- **Use Instrument Hours** (v1.1.0): on by default. A window in Central time moves to the chart's market: 08:30-15:00 runs 07:20-12:30 on GC and 08:00-13:30 on CL. That is *ExchangeTemplate* on a CME Trading Hours template, *Central*, and *Chart* with NinjaTrader set to Central time. A window in *Eastern* or *UTC* stays as typed. The chart label shows the window it uses. Off: the window runs as typed on every market, as in v1.0.0. See [Each market's own hours](#each-markets-own-hours).
+- **Use Instrument Hours** (v1.1.0): on by default. The window moves to the chart's market: 08:30-15:00 runs 07:20-12:30 on GC and 08:00-13:30 on CL. It stays in the **Session time zone**, and it moves in any zone. On *Eastern* type ES's hours as 09:30-16:00: on GC that runs 08:20-13:30 (07:20-12:30 CT). Each date's window moves at that date's offset from Central time, so it follows Chicago's daylight saving. On *UTC* 14:30-21:00 runs 13:20-18:30 on GC in Chicago's winter, and 13:20-21:00 in its summer (14:30-21:00 is 09:30-16:00 CT then). With *Chart* on London time 14:30-21:00 runs 13:20-18:30 on GC, and 13:20-21:00 in the weeks London's clocks and Chicago's don't line up (one in the autumn, two or three in the spring). The chart label shows the window it uses. Off: the window runs as typed on every market, as in v1.0.0. See [Each market's own hours](#each-markets-own-hours).
 - **Placement:** *SessionRight* (default) gives each session its own profile at its right edge, 20% of the session's width (**Width**). *ChartRightLatest* shows only the latest session, pinned to the chart's right edge and sized to the visible chart; **Chart-right padding** sets the gap.
 - **Ticks per row:** 1 by default. Raise it to group several ticks into each row.
 - **Sessions to retain:** 20 by default. Days to load still limits how many can be drawn.

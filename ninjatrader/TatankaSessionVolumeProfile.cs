@@ -37,7 +37,8 @@ namespace NinjaTrader.NinjaScript.Indicators
         private TimeZoneInfo sessionZone;
         private TimeSpan startTime;
         private TimeSpan endTime;
-        private string windowLabel;   // the window it runs on, when Use Instrument Hours moved it
+        private string windowLabel;   // the window it runs on, when Use Instrument Hours moved it (another zone: the latest's)
+        private TatankaVpCore.ZoneWindows zoneWindows;   // Use Instrument Hours outside Central time: each date's window
         private readonly TatankaVpCore.TickCounter tickCounter = new TatankaVpCore.TickCounter();
         private string configurationError;
         private int lastPublishedBar = -1;
@@ -122,6 +123,7 @@ namespace NinjaTrader.NinjaScript.Indicators
                 lastPublish = DateTime.MinValue;
                 latestPoc = latestVah = latestVal = double.NaN;
                 windowLabel = null;
+                zoneWindows = null;
                 try
                 {
                     if (!Bars.BarsType.IsIntraday)
@@ -139,10 +141,23 @@ namespace NinjaTrader.NinjaScript.Indicators
                         case TatankaVpTimeZone.UTC: sessionZone = TimeZoneInfo.Utc; break;
                         default: sessionZone = Bars.TradingHours.TimeZoneInfo; break;
                     }
-                    // Use Instrument Hours (v1.1.0): a window in Central time moves to the instrument's own regular hours.
-                    if (UseInstrumentHours && sessionZone != null && sessionZone.Id == TatankaVpCore.InstrumentHours.CentralZone
-                        && TatankaVpCore.InstrumentHours.MoveTimes(ref startTime, ref endTime, Instrument.MasterInstrument.Name))
-                        windowLabel = TatankaVpCore.InstrumentHours.Clock(startTime) + "-" + TatankaVpCore.InstrumentHours.Clock(endTime);
+                    // Use Instrument Hours (v1.1.0): the window moves to the instrument's own regular hours. In Central time
+                    // as a whole; in another zone each date's window, at that date's offset from Central time (ZoneWindows).
+                    if (UseInstrumentHours && sessionZone != null)
+                    {
+                        if (sessionZone.Id == TatankaVpCore.InstrumentHours.CentralZone)
+                        {
+                            if (TatankaVpCore.InstrumentHours.MoveTimes(ref startTime, ref endTime, Instrument.MasterInstrument.Name))
+                                windowLabel = TatankaVpCore.InstrumentHours.Clock(startTime) + "-" + TatankaVpCore.InstrumentHours.Clock(endTime);
+                        }
+                        else
+                        {
+                            zoneWindows = TatankaVpCore.ZoneWindows.For(startTime, endTime, Instrument.MasterInstrument.Name, sessionZone,
+                                TimeZoneInfo.FindSystemTimeZoneById(TatankaVpCore.InstrumentHours.CentralZone));
+                            if (zoneWindows != null)   // today's window until the first session
+                                windowLabel = zoneWindows.LabelOn(TimeZoneInfo.ConvertTime(DateTime.UtcNow, sessionZone).Date);
+                        }
+                    }
                     if (TickSize <= 0 || TicksPerRow < 1 || SessionsToKeep < 1)
                         throw new ArgumentException("Tick size, ticks per row, and session count must be positive.");
                 }
@@ -189,7 +204,8 @@ namespace NinjaTrader.NinjaScript.Indicators
                 DateTime chartTime = DateTime.SpecifyKind(Times[1][0], DateTimeKind.Unspecified);
                 DateTime localTime = TimeZoneInfo.ConvertTime(chartTime, chartZone, sessionZone);
                 DateTime windowStart, windowEnd;
-                if (TatankaVpCore.SessionClock.TryWindow(localTime, startTime, endTime, out windowStart, out windowEnd))
+                if (zoneWindows != null ? zoneWindows.TryWindow(localTime, out windowStart, out windowEnd)
+                    : TatankaVpCore.SessionClock.TryWindow(localTime, startTime, endTime, out windowStart, out windowEnd))
                 {
                     lock (profileLock)
                     {
@@ -204,6 +220,8 @@ namespace NinjaTrader.NinjaScript.Indicators
                                 TimeZoneInfo.ConvertTime(windowEnd, sessionZone, chartZone), TickSize, TicksPerRow);
                             sessions.Add(currentSession);
                             while (sessions.Count > SessionsToKeep) sessions.RemoveAt(0);
+                            if (zoneWindows != null)   // the label shows the window this session runs (each date's)
+                                windowLabel = TatankaVpCore.ZoneWindows.Label(windowStart, windowEnd);
                         }
                         currentSession.Add(Closes[1][0], volume, chartTime);
                     }
@@ -378,7 +396,7 @@ namespace NinjaTrader.NinjaScript.Indicators
         public string SessionEnd { get; set; }
         [Display(Name = "Session time zone", Description = "ExchangeTemplate uses the chart's Trading Hours template time zone. For ES/NQ, Central explicitly selects Chicago time with DST.", GroupName = "01. Session", Order = 2)]
         public TatankaVpTimeZone SessionTimeZone { get; set; }
-        [Display(Name = "Use Instrument Hours", Description = "Session start and end are written for ES's regular hours (08:30-15:00 CT). On another market they move to its own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close. Only a window in Central time moves. Off: as typed on every market.", GroupName = "01. Session", Order = 3)]
+        [Display(Name = "Use Instrument Hours", Description = "Session start and end are written for ES's regular hours (08:30-15:00 CT), in the session time zone (09:30-16:00 on Eastern). On another market they move to its own (GC 07:20-12:30 CT, CL 08:00-13:30 CT): a time nearer the open moves with the open, one nearer the close with the close. Off: as typed on every market.", GroupName = "01. Session", Order = 3)]
         public bool UseInstrumentHours { get; set; }
         [Range(1, 100), Display(Name = "Value area volume (%)", GroupName = "01. Session", Order = 4)]
         public double ValueAreaPercent { get; set; }
@@ -460,8 +478,8 @@ namespace TatankaVpCore
 {
     // Each market's regular hours (CT) by NinjaTrader master instrument name (the root), micros with their parent's: the
     // Tatanka AMT Toolkit's table (v1.2.4), kept here so this file installs on its own. A root not listed has ES's hours.
-    // The session window is written for ES's 08:30-15:00; with Use Instrument Hours on, a window in Central time moves to
-    // the chart instrument's own (v1.1.0).
+    // The session window is written for ES's 08:30-15:00 CT; with Use Instrument Hours on, it moves to the chart
+    // instrument's own (v1.1.0): in Central time with MoveTimes, in another zone with ZoneWindows.
     internal static class InstrumentHours
     {
         internal const int EsOpen = 8 * 60 + 30, EsClose = 15 * 60;
@@ -496,7 +514,7 @@ namespace TatankaVpCore
             return root != null && hours.TryGetValue(root, out oc) ? new[] { oc[0], oc[1] } : new[] { EsOpen, EsClose };
         }
 
-        private static int Mod(int m) { return (m % 1440 + 1440) % 1440; }
+        internal static int Mod(int m) { return (m % 1440 + 1440) % 1440; }
 
         // A CT time (minutes of the day) written for ES's hours, at the same place in open-close: one nearer the open
         // moves with the open, one nearer the close with the close; the overnight (before 07:00, from 16:00) stays.
@@ -535,6 +553,94 @@ namespace TatankaVpCore
         {
             string hm = t.Hours.ToString("00", CultureInfo.InvariantCulture) + ":" + t.Minutes.ToString("00", CultureInfo.InvariantCulture);
             return t.Seconds == 0 ? hm : hm + ":" + t.Seconds.ToString("00", CultureInfo.InvariantCulture);
+        }
+    }
+
+    // Use Instrument Hours outside Central time (v1.1.0): Session time zone Eastern or UTC, ExchangeTemplate on a template
+    // in another zone, Chart with NinjaTrader set to another zone. The window is typed in that zone (ES's hours are
+    // 09:30-16:00 on Eastern). Each date's window is put in Central time at that date's offset from it (at noon), moved
+    // there as a whole (InstrumentHours.MoveWindow) and put back, the move kept per offset: on Eastern 09:30-16:00 runs
+    // 08:20-13:30 on GC. A zone whose daylight saving differs from Chicago's moves each date at its own offset: London's
+    // 14:30-21:00 runs 13:20-18:30 on GC, and 13:20-21:00 in the week London's has ended and Chicago's hasn't.
+    internal sealed class ZoneWindows
+    {
+        private readonly TimeSpan start, span;
+        private readonly int startMinute, endMinute, open, close;
+        private readonly TimeZoneInfo zone, central;
+        private readonly Dictionary<int, int[]> shifts = new Dictionary<int, int[]>();   // offset: start, end moved by (minutes)
+        private readonly Dictionary<DateTime, DateTime[]> windows = new Dictionary<DateTime, DateTime[]>();   // date: begin, finish
+
+        private ZoneWindows(TimeSpan start, TimeSpan end, int[] oc, TimeZoneInfo zone, TimeZoneInfo central)
+        {
+            this.start = start;
+            span = end > start ? end - start : end + TimeSpan.FromDays(1) - start;   // SessionClock.TryWindow's
+            startMinute = start.Hours * 60 + start.Minutes;
+            endMinute = end.Hours * 60 + end.Minutes;
+            open = oc[0];
+            close = oc[1];
+            this.zone = zone;
+            this.central = central;
+        }
+
+        // The windows of start-end typed in zone, at the root's own hours; null on a root with ES's hours (as typed).
+        // central: Central time.
+        internal static ZoneWindows For(TimeSpan start, TimeSpan end, string root, TimeZoneInfo zone, TimeZoneInfo central)
+        {
+            int[] oc = InstrumentHours.Of(root);
+            if (oc[0] == InstrumentHours.EsOpen && oc[1] == InstrumentHours.EsClose) return null;
+            return new ZoneWindows(start, end, oc, zone, central);
+        }
+
+        // The window typed for date d (midnight in zone), moved at d's offset from Central time: [begin, finish), seconds
+        // kept. A start moved back past midnight begins the day before.
+        internal void Window(DateTime d, out DateTime begin, out DateTime finish)
+        {
+            DateTime[] w;
+            if (!windows.TryGetValue(d, out w))
+            {
+                DateTime noon = DateTime.SpecifyKind(d.AddHours(12), DateTimeKind.Unspecified);
+                int offset = (int)Math.Round((noon - TimeZoneInfo.ConvertTime(noon, zone, central)).TotalMinutes);
+                int[] by;
+                if (!shifts.TryGetValue(offset, out by))
+                {
+                    int a = InstrumentHours.Mod(startMinute - offset), b = InstrumentHours.Mod(endMinute - offset), x = a, y = b;
+                    InstrumentHours.MoveWindow(ref x, ref y, open, close);
+                    by = new[] { InstrumentHours.Mod(x - a + 720) - 720, InstrumentHours.Mod(y - b + 720) - 720 };
+                    shifts[offset] = by;
+                }
+                w = new[] { d.Add(start).AddMinutes(by[0]), d.Add(start + span).AddMinutes(by[1]) };
+                windows[d] = w;
+            }
+            begin = w[0];
+            finish = w[1];
+        }
+
+        // SessionClock.TryWindow over the moved windows: the latest one holding local, of those typed for the day after
+        // (its start moved back past midnight), the same day and the day before (overnight). False if none does.
+        internal bool TryWindow(DateTime local, out DateTime begin, out DateTime finish)
+        {
+            DateTime day = local.Date;
+            for (int k = 1; k >= -1; k--)
+            {
+                Window(day.AddDays(k), out begin, out finish);
+                if (local >= begin && local < finish) return true;
+            }
+            begin = finish = DateTime.MinValue;
+            return false;
+        }
+
+        // A window as the chart label shows it: "HH:mm-HH:mm" (InstrumentHours.Clock).
+        internal static string Label(DateTime begin, DateTime finish)
+        {
+            return InstrumentHours.Clock(begin.TimeOfDay) + "-" + InstrumentHours.Clock(finish.TimeOfDay);
+        }
+
+        // The label of the window typed for date d.
+        internal string LabelOn(DateTime d)
+        {
+            DateTime begin, finish;
+            Window(d, out begin, out finish);
+            return Label(begin, finish);
         }
     }
 
