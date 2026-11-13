@@ -31,7 +31,7 @@ TPO Profile, Gap Analysis and the Session Volume Profile have the AMT Toolkit's 
 
 | Indicator | Setting | What moves |
 | --- | --- | --- |
-| TPO Profile | **Session → Use Instrument Hours** | **Session Time**, with NinjaTrader set to Central time |
+| TPO Profile | **Session → Use Instrument Hours** | **Session Time**, in your chart's time zone |
 | Gap Analysis | **01. Gap Settings → Use Instrument Hours** | **RTH start** and **RTH end**, each on its own |
 | Session Volume Profile | **01. Session → Use Instrument Hours** | **Session start** and **Session end**, for a window in Central time |
 
@@ -40,7 +40,7 @@ The hours are the AMT Toolkit's. The full table is in the AMT guide: [Each marke
 - Leave the session times at their defaults. They stay written in ES's hours, and the indicator moves them for you.
 - A time you typed in the market's own hours moves again: 0720-1230 on GC becomes 0610-1000. Retype it in ES's hours (0830-1500, the default), or turn the setting off.
 - A short window either side of 11:45 whose two ends would meet or cross moves as a whole in TPO Profile and the Session Volume Profile, as in the AMT Toolkit: 11:00-12:00 is 10:30-11:30 on CL. Gap Analysis shows a message on the chart instead. Enter other times there, or turn the setting off.
-- These indicators work on the chart's bars. Use a bar size the market's open and close fall on: 1, 5 or 10 minutes on GC, 1 or 5 on SI.
+- TPO Profile and Gap Analysis work on the chart's bars. Use a bar size the market's open and close fall on: 1, 5 or 10 minutes on GC, 1 or 5 on SI. The Session Volume Profile uses every tick, so any bar size works.
 - Turn **Use Instrument Hours** off to run every time as typed on every market, as before v1.1.0.
 
 ## TPO Profile
@@ -50,7 +50,7 @@ TPO (Market Profile) letters for each 30-minute period of the session, with the 
 Settings worth knowing:
 
 - **Session Time / Filter by Time (RTH Only):** the session the profile is built from. On NinjaTrader this is in your **chart's time zone** (0830-1500 is RTH for Central time; use 0930-1600 for Eastern).
-- **Use Instrument Hours** (NinjaTrader, v1.1.0): on by default. Session Time moves to the chart's market: 0830-1500 runs 0720-1230 on GC and 0800-1330 on CL. It moves only with NinjaTrader set to Central time (**Tools → Options → General → Time zone**). In another time zone it stays as typed, so type the market's own hours in your zone. The chart label shows the session it uses. See [Each market's own hours](#each-markets-own-hours).
+- **Use Instrument Hours** (NinjaTrader, v1.1.0): on by default. Session Time moves to the chart's market: 0830-1500 runs 0720-1230 on GC and 0800-1330 on CL. Session Time stays in your chart's time zone, and it moves in any zone. On Eastern time type ES's hours as 0930-1600: on GC that runs 0820-1330 (07:20-12:30 CT). The chart label shows the session it uses. See [Each market's own hours](#each-markets-own-hours).
 - **Block Size (Minutes):** 30 by default, one letter per block.
 - **Auto Row Height / Target Rows Per Day:** sizes the rows from the daily ATR, so ES and NQ both look right without changing settings. Turn Auto off to set rows in ticks.
 - **Days with Letter Detail / Max Polyline Days:** how many days get letters and how many get outlines. Lower them if the chart is slow.

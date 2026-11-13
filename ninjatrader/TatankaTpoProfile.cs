@@ -36,7 +36,10 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private bool hasLive;
 		private bool liveInSession;
 		private SessionIterator sessionIterator;
-		private string sessionTime;		// the Session Time it runs on (Use Instrument Hours)
+		private string sessionTime;		// the Session Time it runs on (Use Instrument Hours); per day outside Central time
+		private string hoursRoot;		// Use Instrument Hours outside Central time: the root it moves to, each day (SessionAt)
+		private TimeZoneInfo chartZone, centralZone;
+		private readonly Dictionary<int, string> sessionByOffset = new Dictionary<int, string>();
 
 		private double tickStep;
 		private double colSeconds;
@@ -92,8 +95,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 				liveInSession = false;
 				colSeconds = GetBarSeconds();
 				sessionIterator = new SessionIterator(Bars);
-				sessionTime = RunSessionTime(SessionTime, UseInstrumentHours, NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo.Id,
-					Instrument == null ? null : Instrument.MasterInstrument.Name);
+				SetSessionTime(Instrument == null ? null : Instrument.MasterInstrument.Name, NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo, null);
 			}
 			else if (State == State.Terminated)
 			{
@@ -176,16 +178,62 @@ namespace NinjaTrader.NinjaScript.Indicators
 		}
 
 		#region Instrument hours
-		// The Session Time the profile runs on (v1.1.0). Session Time is written for ES's regular hours (08:30-15:00 CT). With
-		// Use Instrument Hours on and NinjaTrader set to Central time, it moves to the chart instrument's own regular hours as
-		// a whole (InstrumentHours.MoveSession): 0830-1500 runs 0720-1230 on GC and 0800-1330 on CL. Off, in another time
-		// zone, or on a market with ES's hours: as typed.
-		private static string RunSessionTime(string typed, bool useInstrumentHours, string zoneId, string root)
+		// The Session Time the profile runs on (v1.1.0). Session Time is written for ES's regular hours (08:30-15:00 CT), in
+		// chart time: 0830-1500 on Central time, 0930-1600 on Eastern. With Use Instrument Hours on it moves to the chart
+		// instrument's own regular hours as a whole, in Central time (InstrumentHours.MoveWindow): offset is chart time minus
+		// Central time, in minutes. 0830-1500 runs 0720-1230 on GC and 0800-1330 on CL; on Eastern time (offset 60) 0930-1600
+		// runs 0820-1330 on GC. Off, on a market with ES's hours, or a Session Time the profile doesn't read (it then filters
+		// nothing): as typed.
+		private static string RunSessionTime(string typed, bool useInstrumentHours, string root, int offset)
 		{
 			int[] oc = InstrumentHours.Of(root);
-			if (!useInstrumentHours || zoneId != InstrumentHours.CentralZone || (oc[0] == InstrumentHours.EsOpen && oc[1] == InstrumentHours.EsClose))
+			int a, b;
+			if (!useInstrumentHours || (oc[0] == InstrumentHours.EsOpen && oc[1] == InstrumentHours.EsClose) || !ParseSession(typed, out a, out b))
 				return typed;
-			return InstrumentHours.MoveSession(typed, oc[0], oc[1]);
+			a = InstrumentHours.Mod(a - offset);
+			b = InstrumentHours.Mod(b - offset);
+			InstrumentHours.MoveWindow(ref a, ref b, oc[0], oc[1]);
+			return InstrumentHours.Hhmm(InstrumentHours.Mod(a + offset)) + "-" + InstrumentHours.Hhmm(InstrumentHours.Mod(b + offset));
+		}
+
+		// DataLoaded: the Session Time for the chart instrument (root) in chart time (zone: NinjaTrader's time zone; null:
+		// Central). On Central time it is one for every day. In another zone it moves each day at that day's offset from
+		// Central time (SessionAt), as the zones' daylight saving can differ (London's ends a week before Chicago's).
+		// central: Central time (null: looked up).
+		private void SetSessionTime(string root, TimeZoneInfo zone, TimeZoneInfo central)
+		{
+			sessionByOffset.Clear();
+			hoursRoot = null;
+			int[] oc = InstrumentHours.Of(root);
+			int a, b;
+			if (zone == null || zone.Id == InstrumentHours.CentralZone || !UseInstrumentHours
+				|| (oc[0] == InstrumentHours.EsOpen && oc[1] == InstrumentHours.EsClose) || !ParseSession(SessionTime, out a, out b))
+			{
+				sessionTime = RunSessionTime(SessionTime, UseInstrumentHours, root, 0);
+				return;
+			}
+			chartZone = zone;
+			centralZone = central ?? TimeZoneInfo.FindSystemTimeZoneById(InstrumentHours.CentralZone);
+			hoursRoot = root;
+			sessionTime = SessionTime;	// until the first bar
+		}
+
+		// The Session Time the bar closing at t (chart time) runs on, which the chart label shows: outside Central time,
+		// moved at that time's offset from Central time.
+		private string SessionAt(DateTime t)
+		{
+			if (hoursRoot == null)
+				return sessionTime;
+			DateTime ct = TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(t, DateTimeKind.Unspecified), chartZone, centralZone);
+			int offset = (int)Math.Round((t - ct).TotalMinutes);
+			string s;
+			if (!sessionByOffset.TryGetValue(offset, out s))
+			{
+				s = RunSessionTime(SessionTime, true, hoursRoot, offset);
+				sessionByOffset[offset] = s;
+			}
+			sessionTime = s;
+			return s;
 		}
 
 		// Each market's regular hours (CT) by NinjaTrader master instrument name (the root), micros with their parent's: the
@@ -228,7 +276,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 				return root != null && hours.TryGetValue(root, out oc) ? new[] { oc[0], oc[1] } : new[] { EsOpen, EsClose };
 			}
 
-			private static int Mod(int m)
+			public static int Mod(int m)
 			{
 				return (m % 1440 + 1440) % 1440;
 			}
@@ -259,32 +307,8 @@ namespace NinjaTrader.NinjaScript.Indicators
 				b = Mod(b + d);
 			}
 
-			// "HHmm-HHmm" (optionally ":days") moved (MoveWindow); anything else as it is.
-			public static string MoveSession(string v, int open, int close)
-			{
-				if (v == null)
-					return v;
-				int colon = v.IndexOf(':');
-				string[] ends = (colon < 0 ? v : v.Substring(0, colon)).Split('-');
-				if (ends.Length != 2)
-					return v;
-				int[] m = new int[2];
-				for (int i = 0; i < 2; i++)
-				{
-					string e = ends[i].Trim();
-					if (e.Length < 3 || e.Length > 4)
-						return v;
-					foreach (char c in e)
-						if (c < '0' || c > '9')
-							return v;
-					e = e.PadLeft(4, '0');
-					m[i] = int.Parse(e.Substring(0, 2)) * 60 + int.Parse(e.Substring(2));
-				}
-				MoveWindow(ref m[0], ref m[1], open, close);
-				return Hhmm(m[0]) + "-" + Hhmm(m[1]) + (colon < 0 ? "" : v.Substring(colon));
-			}
-
-			private static string Hhmm(int m)
+			// Minutes of the day as HHmm.
+			public static string Hhmm(int m)
 			{
 				return (m / 60).ToString("00", CultureInfo.InvariantCulture) + (m % 60).ToString("00", CultureInfo.InvariantCulture);
 			}
@@ -295,7 +319,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private bool IsInSession(DateTime t)
 		{
 			int startMin, endMin;
-			if (!ParseSession(sessionTime, out startMin, out endMin))
+			if (!ParseSession(SessionAt(t), out startMin, out endMin))
 				return true;
 
 			// (start, end] on bar close time
@@ -309,7 +333,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private DateTime GetSessionOpen(DateTime t)
 		{
 			int startMin, endMin;
-			ParseSession(sessionTime, out startMin, out endMin);
+			ParseSession(SessionAt(t), out startMin, out endMin);
 			double now = t.TimeOfDay.TotalMinutes;
 			DateTime day = t.Date;
 			if (startMin > endMin && now <= endMin)	// overnight window, after-midnight part
@@ -814,7 +838,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		[Display(Name = "Session Time", Description = "HHmm-HHmm in chart time, e.g. 0830-1500", GroupName = "Session", Order = 2)]
 		public string SessionTime { get; set; }
 
-		[Display(Name = "Use Instrument Hours", Description = "Session Time is written for ES's regular hours (08:30-15:00 CT). On another market it moves to its own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close. It moves only with NinjaTrader set to Central time. Off: as typed on every market.", GroupName = "Session", Order = 3)]
+		[Display(Name = "Use Instrument Hours", Description = "Session Time is written for ES's regular hours (08:30-15:00 CT), in chart time (0930-1600 on Eastern time). On another market it moves to its own (GC 07:20-12:30 CT, CL 08:00-13:30 CT): a time nearer the open moves with the open, one nearer the close with the close. Off: as typed on every market.", GroupName = "Session", Order = 3)]
 		public bool UseInstrumentHours { get; set; }
 
 		[NinjaScriptProperty]
