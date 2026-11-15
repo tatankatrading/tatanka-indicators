@@ -2,7 +2,7 @@
 
 # Tatanka AMT Toolkit: NinjaTrader 8 Guide
 
-Version 1.1.0 · [Tatanka Trading](https://tatankatrading.com) · Free and open source (MPL 2.0)
+Version 1.2.4 · [Tatanka Trading](https://tatankatrading.com) · Free and open source (MPL 2.0)
 
 The Tatanka AMT Toolkit puts a complete Auction Market Theory read on one chart. This guide covers installing it, setting up the chart, loading levels, alerts and fixing common problems. For the TPO Profile, If/Then and 1hr 21 EMA, see the [other indicators guide](Other-Indicators-Guide.md).
 
