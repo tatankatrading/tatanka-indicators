@@ -63,10 +63,12 @@ posColor(float level, float price, float buf) =>
     level > price + buf ? i_colAbove : level < price - buf ? i_colBelow : i_colWithin
 
 
-// At most two decimals, a half cent rounded away from zero, as NinjaTrader's Format (prices are not
-// rounded to the tick: an HLC3 source can show 5000.08).
+// At most two decimals, a half cent rounded away from zero, as NinjaTrader's Format: "0.##" keeps the
+// leading zero below 1 (0.5, not .5), and a negative half cent rounds down as a positive one rounds up
+// (math.round alone rounds every tie up). Prices are not rounded to the tick: an HLC3 source can show 5000.08.
 fmt(float v) =>
-    str.tostring(math.round(v, 2), "#.##")
+    float r = math.round(math.abs(v), 2)
+    str.tostring(v < 0 and r > 0 ? -r : r, "0.##")
 
 
 rangeStr(float lo, float hi) =>
