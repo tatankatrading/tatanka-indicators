@@ -37,6 +37,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private DateTime formingHtfClose;
 		private bool formingHtfReady;
 		private bool barsTimeStamped;		// chart and source bars are Second or Minute bars, stamped with their close
+		private double chartPeriodSec;		// a chart bar's length: it opened no earlier than this before its close
 
 		protected override void OnStateChange()
 		{
@@ -76,6 +77,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 				formingHtfClose		= DateTime.MinValue;
 				formingHtfReady		= false;
 				barsTimeStamped		= IsIntraday(BarsPeriod.BarsPeriodType) && IsIntraday(HtfPeriodType);
+				chartPeriodSec		= GetPeriodSeconds(BarsPeriod.BarsPeriodType, BarsPeriod.Value);
 
 				htfEmaInd			= EMA(BarsArray[1], EmaLength);
 				scaledLen			= GetScaledLength();
@@ -90,11 +92,13 @@ namespace NinjaTrader.NinjaScript.Indicators
 
 			if (BarsInProgress == 1)
 			{
-				// htfEmaInd[0] is the source bar being built. It has closed only when NinjaTrader runs a historical bar
-				// at its close: not with Tick Replay, and not the last bar loaded, which can still be forming. Everywhere
-				// else (realtime, Tick Replay, that last bar) this runs on the forming bar's price changes and the last
-				// closed source bar is [1], so Exact holds still while a source bar forms, as it does after a reload.
-				bool atClose = State == State.Historical && IsTickReplays[1] != true && CurrentBars[1] < BarsArray[1].Count - 1;
+				// htfEmaInd[0] is the source bar being built. It has closed only when this runs at its close: always with
+				// Calculate.OnBarClose; otherwise when NinjaTrader runs a historical bar, but not with Tick Replay, and not
+				// the last bar loaded, which can still be forming. Everywhere else (realtime, Tick Replay, that last bar)
+				// this runs on the forming bar's price changes and the last closed source bar is [1], so Exact holds still
+				// while a source bar forms, as it does after a reload.
+				bool atClose = Calculate == Calculate.OnBarClose
+					|| (State == State.Historical && IsTickReplays[1] != true && CurrentBars[1] < BarsArray[1].Count - 1);
 				int closedAgo = atClose ? 0 : 1;
 				if (CurrentBars[1] - closedAgo >= EmaLength - 1)
 				{
@@ -112,7 +116,9 @@ namespace NinjaTrader.NinjaScript.Indicators
 
 			// The tick that opens the next source bar can reach the chart series first. A chart bar that opened at or
 			// after the forming source bar's close comes after that bar: it has closed, and its EMA is the one it ended on.
-			if (barsTimeStamped && formingHtfClose != DateTime.MinValue && CurrentBars[0] > 0 && Times[0][1] >= formingHtfClose)
+			// It opened no earlier than one period before its own close, nor before the chart bar before it closed.
+			if (barsTimeStamped && formingHtfClose != DateTime.MinValue
+				&& (Times[0][0].AddSeconds(-chartPeriodSec) >= formingHtfClose || (CurrentBars[0] > 0 && Times[0][1] >= formingHtfClose)))
 			{
 				if (formingHtfReady)
 				{
