@@ -1,41 +1,68 @@
 //@version=6
 indicator("HTF EMA (1H 21 by default)", overlay=true)
+// v1.0.1, as NinjaTrader TatankaHtfEma.cs v1.0.1: Exact and Live use the EMA through the last CLOSED source bar,
+// on history and in realtime alike, so Exact holds still while a source bar forms and a reload redraws what you saw.
 
 // ─── Inputs ──────────────────────────────────────────────
 i_htf   = input.timeframe("60", "Source timeframe")
 i_len   = input.int(21, "EMA length", minval=1)
-i_mode  = input.string("Live (HTF)", "Mode", options=["Live (HTF)", "Exact (HTF)", "Smooth (scaled)"])
-i_col   = input.color(color.orange, "Color")
+i_mode  = input.string("Smooth (scaled)", "Mode", options=["Live (HTF)", "Exact (HTF)", "Smooth (scaled)"], tooltip="Live = the developing source EMA: one EMA step from the last closed source bar's EMA at the chart's price.\nExact = the EMA through the last closed source bar: it steps once per source bar, at the first chart bar after that bar closes.\nSmooth = an EMA on the chart's timeframe with the length scaled by source / chart timeframe (21 x 12 = 252 on a 5-minute chart).")
+i_col   = input.color(#808080, "Color")
 i_width = input.int(2, "Line width", minval=1, maxval=4)
 
-// ─── Confirmed HTF EMA ───────────────────────────────────
-// The true hourly EMA, confirmed through the last CLOSED HTF
-// bar. lookahead_off = no future bleed, no repaint. On its own
-// this stair-steps (only moves at each HTF close).
-htfEma = request.security(syminfo.tickerid, i_htf, ta.ema(close, i_len), lookahead = barmerge.lookahead_off)
+// ─── EMA as NinjaTrader computes it ──────────────────────
+// NinjaTrader's EMA: seeded with the first bar's value, then a*src + (1-a)*EMA[1], a = 2/(1+length). Shown from
+// the length-th bar on: TatankaHtfEma.cs waits for EmaLength source bars (Exact, Live) and scaledLen chart bars
+// (Smooth).
+ntEma(float src, int len) =>
+    float a = 2.0 / (1 + len)
+    float e = na
+    e := na(e[1]) ? src : src * a + (1 - a) * e[1]
+    bar_index >= len - 1 ? e : na
+
+// The source bar's EMA, the EMA through the bar before it, its close time and its index.
+srcState(int len) =>
+    e = ntEma(close, len)
+    [e, e[1], time_close, bar_index]
+
+// ─── Last closed source bar's EMA ────────────────────────
+// On history, lookahead_off gives the last source bar that closed by this chart bar's close, a tie included.
+// NinjaTrader runs a chart bar before a source bar with the same time stamp, so that bar counts only if it
+// closed BEFORE this chart bar did; otherwise the one before it is the last closed (its EMA is e[1]). In
+// realtime it gives the forming source bar, and e[1] is the EMA through the last closed one. Either way
+// nothing from a source bar still forming is used: no repaint.
+[srcEma, srcEmaPrev, srcClose, srcBar] = request.security(syminfo.tickerid, i_htf, srcState(i_len), lookahead = barmerge.lookahead_off)
+srcClosed = not barstate.isrealtime and srcClose < time_close
+htfEma    = srcClosed ? srcEma : srcEmaPrev
+// NinjaTrader draws nothing on a chart bar before it has seen a source bar (CurrentBars[1] < 0).
+srcSeen   = not na(srcBar) and (barstate.isrealtime or srcClosed or srcBar > 0)
 
 // ─── Live (HTF): same EMA, but developing ────────────────
-// One EMA step using the live price as the forming HTF bar's
-// close:  EMA_now = a*close + (1-a)*EMA_prevHTF,  a = 2/(len+1).
-// htfEma supplies EMA_prevHTF (the value through the last closed
-// HTF bar), so as price moves intrabar this slides, and at the
-// HTF close (close == the bar's close) it equals exactly the
-// value the stepped line lands on. Updates every chart bar, so
-// it's current whenever you check it; no jump at the HTF roll.
-// Non-repainting (uses lookahead_off htfEma + the bar's own close).
+// One EMA step using the live price as the forming source bar's close:
+// EMA_now = a*close + (1-a)*EMA_lastClosed, a = 2/(len+1). As price moves intrabar this slides; at the
+// source bar's close it equals that bar's EMA, the value Exact steps to next.
 alpha   = 2.0 / (i_len + 1)
 liveEma = alpha * close + (1.0 - alpha) * htfEma
 
 // ─── Smooth: rebuild the EMA natively on chart TF ────────
-// Scale the length by the timeframe ratio so a 21-period hourly
-// EMA becomes an equivalent length on the current chart
-// (21 * 3600/900 = 84 on a 15m). Curves smoothly but is an
-// approximation — tracks the hourly line and drifts a bit.
-htf_sec   = timeframe.in_seconds(i_htf)
-chart_sec = timeframe.in_seconds(timeframe.period)
-scaledLen = math.max(1, math.round(i_len * (htf_sec / chart_sec)))
-smoothEma = ta.ema(close, scaledLen)
+// Scale the length by the timeframe ratio so a 21-period hourly EMA becomes an equivalent length on the
+// current chart (21 * 3600/900 = 84 on a 15m). Curves smoothly but is an approximation: it tracks the hourly
+// line and drifts a bit. Rounded as NinjaTrader rounds (a tie to the even number: 10.5 -> 10 on a 2-hour
+// chart), with its month of 30 days, and the plain length when a timeframe has no length in seconds.
+// A timeframe in seconds as NinjaTrader's GetPeriodSeconds counts it (Pine's timeframe.in_seconds() counts a
+// month as 2628003 s).
+ntPeriodSec(simple string tf) =>
+    str.endswith(tf, "M") ? (tf == "M" ? 1.0 : str.tonumber(str.substring(tf, 0, str.length(tf) - 1))) * 2592000.0 : float(timeframe.in_seconds(tf))
+// C#'s Math.Round: a tie goes to the even integer (Pine's math.round rounds it up).
+roundHalfEven(float x) =>
+    int f = math.floor(x)
+    float d = x - f
+    d > 0.5 ? f + 1 : d < 0.5 ? f : f % 2 == 0 ? f : f + 1
+htf_sec   = ntPeriodSec(i_htf == "" ? timeframe.period : i_htf)
+chart_sec = ntPeriodSec(timeframe.period)
+scaledLen = htf_sec > 0 and chart_sec > 0 ? math.max(1, roundHalfEven(i_len * (htf_sec / chart_sec))) : i_len
+smoothEma = ntEma(close, scaledLen)
 
 // ─── Pick + plot ─────────────────────────────────────────
-plotVal = i_mode == "Exact (HTF)" ? htfEma : i_mode == "Smooth (scaled)" ? smoothEma : liveEma
+plotVal = not srcSeen ? na : i_mode == "Exact (HTF)" ? htfEma : i_mode == "Smooth (scaled)" ? smoothEma : liveEma
 plot(plotVal, "HTF EMA", color = i_col, linewidth = i_width)
