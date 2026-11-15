@@ -91,7 +91,7 @@ The TradingView Toolkit follows the NinjaTrader one where Pine allows it. These 
 
 - **Profiles from every trade.** On TradingView the prior day's value (pdPOC, pdVAH, pdVAL and the 80% Rule) and the current Session and Weekly profile come from 1-minute bars. NinjaTrader builds them from every trade (tick data). On a fast NQ day the two POCs can sit 20 points or more apart.
 - **Levels file or link.** Pine can't read files or web links, so the Patreon levels link and the `{root}` levels file work on NinjaTrader only. On TradingView you paste the levels, and re-create the alert after each paste.
-- **Discord alerts.** The Toolkit's Discord webhook setting is NinjaTrader-only. On TradingView, alerts go through TradingView's own notifications: app, pop-up, sound, email, and webhook on paid plans.
+- **Discord alerts on any plan.** NinjaTrader posts alerts to Discord itself. On TradingView they go through the alert's webhook, which needs a paid plan: see [Alerts in Discord](#alerts-in-discord). App, pop-up, sound and email notifications work on every plan.
 - **Unlimited drawings.** TradingView allows 500 lines, 500 boxes and 500 labels per script and removes the oldest first.
 
 ## 4. Daily levels
@@ -107,14 +107,21 @@ The TradingView Toolkit follows the NinjaTrader one where Pine allows it. These 
 
 The line is the date, the pivot, then any prices. Prices above the pivot are drawn as resistance (R1 nearest) and prices below it as support (S1 nearest). The three-line block (`Pivot Level:` / `Resistance Levels:` / `Support Levels:`) also works; if both are pasted, the one-line version wins. Write prices without thousands separators.
 
-The Toolkit checks the paste as NinjaTrader does (v1.2.4). It rejects:
+The Toolkit checks the paste as NinjaTrader does (v1.2.4), with the same messages. It rejects:
 
+- a price that isn't a number, such as `7745.25x`, or an empty one after a trailing comma.
 - a price more than 20% from the pivot. A thousands separator splits 7,745.25 into two prices, 7 and 745.25.
-- a `Pivot Level:` line with a comma in it.
-- a `Symbol:` line for another market (a micro reads its parent's).
+- a `Pivot Level:` line with more than one price (a comma in it).
+- two paste lines.
+- a price equal to the pivot, or a paste line with no price above or no price below the pivot.
+- more than 50 prices on one side of the pivot, or in one `Resistance Levels:` or `Support Levels:` line.
+- a three-line block that is missing a line or has one twice.
+- a `Date:` line that isn't a date, two of them, or one that differs from the paste line's date.
+- two `Symbol:` lines, or one for another market (a micro reads its parent's).
 - a pivot more than 20% from the chart price: these look like another symbol's levels.
+- text with no levels in it ("No levels found").
 
-Rejected levels draw nothing and fire no alerts, and PIVOT on the dashboard shows "---". The reason shows at the bottom of the chart. Levels dated before the chart's trading date show **STALE LEVELS** there instead. From 17:00 CT the chart's trading date is the next day's. A date after the chart's is fine: the 4:45 PM publish carries the next trading date.
+Titles, notes, lines starting with `#` and If/Then rows are skipped, so a whole copied Discord message works. Rejected levels draw nothing and fire no alerts, and PIVOT on the dashboard shows "---". The reason shows at the bottom of the chart. Levels dated before the chart's trading date show **STALE LEVELS** there instead. From 17:00 CT the chart's trading date is the next day's. A date after the chart's is fine: the 4:45 PM publish carries the next trading date.
 
 There is no levels file or link on TradingView: paste the levels each day.
 
@@ -131,7 +138,7 @@ Tatanka Trading's daily ML levels for ES, NQ, CL and GC come in exactly this one
 
 One TradingView alert covers every alert you switched on in the Toolkit. An alert storm cap limits how many fire in a rolling window (30 per 60 minutes by default).
 
-**18. Alerts → Level Alert Mode** (v1.2.4): *Cross* (the default, as before), *Zone Entry* or *Both*. Zone Entry fires when a bar closes inside a band around a level after closing outside it, for example "IBH Zone Entry @ 6812.25 (±1.00)". It covers every level-cross alert: IB, OVN, RTH VWAP, the prior day's, week's and month's highs and lows, the Weekly Open, the pd and pm value, the Developing POC, VAH and VAL, and the daily levels.
+**18. Alerts → Level Alert Mode** (v1.2.4): *Cross* (the default, as before), *Zone Entry* or *Both*. Zone Entry fires when price is inside a band around a level after the last bar closed outside it, for example "IBH Zone Entry @ 6812.25 (±1.00)". It covers every level-cross alert: IB, OVN, RTH VWAP, the prior day's, week's and month's highs and lows, the Weekly Open, the pd and pm value, the Developing POC, VAH and VAL, and the daily levels.
 
 - **Structure Alert Zone Half-Width (ticks):** the band on each side of a structural level, 4 ticks by default.
 - The daily levels use their own zone (**2. Daily Levels → Zone Size Mode**).
@@ -139,9 +146,20 @@ One TradingView alert covers every alert you switched on in the Toolkit. An aler
 - Touch, inventory and 80% Rule alerts keep their own behavior.
 - The Developing POC, VAH and VAL are worked out on the last bar only, so their alerts fire on live bars only. The first live bar after a reload gives none, as on NinjaTrader.
 
-**Important:** a TradingView alert keeps the settings, including the pasted levels, from the moment you created it. After pasting new levels, or changing Level Alert Mode, the half-width or Use Instrument Hours, delete the alert and create it again. Every other Toolkit alert updates on its own.
+**Important:** a TradingView alert keeps the settings, including the pasted levels, from the moment you created it. After pasting new levels, or changing Level Alert Mode, the half-width, Use Instrument Hours or Alert Message Format, delete the alert and create it again. Every other Toolkit alert updates on its own.
 
 The free TradingView plan limits how many alerts you can have active at once.
+
+### Alerts in Discord
+
+NinjaTrader posts alerts to a Discord channel itself. On TradingView, the alert's webhook posts them. Webhooks need a paid TradingView plan and two-factor authentication on your TradingView account.
+
+1. In your Discord server: **Server Settings → Integrations → Webhooks → New Webhook**, pick the channel, **Copy Webhook URL**.
+2. In the Toolkit: **18. Alerts → Alert Message Format** → *Discord JSON*.
+3. Create the alert as above. Under **Notifications**, turn on **Webhook URL** and paste the Discord URL.
+4. Turn on Discord push notifications for that channel on your phone.
+
+Each alert then posts NinjaTrader's Discord message, for example `[ES1!] IBH Cross Up @ 6812.25 | close 6812.50 | 2026-11-13 09:45:00 CT`. TradingView sends a message that is valid JSON as JSON, which is what Discord needs, so leave the format on *Plain text* for alerts without a Discord webhook. Mentions are off, so no alert pings anyone. The alert's other notifications (app, pop-up, email) show the JSON text.
 
 ## 6. Settings map
 
@@ -164,7 +182,7 @@ The free TradingView plan limits how many alerts you can have active at once.
 | 15. Settlement & Inventory | Settlement line, trap logic |
 | 16. Late Spike | Spike window and base |
 | 17. Dashboard | Position, size, ATR period |
-| 18. Alerts | Alert storm cap, Level Alert Mode, Structure Alert Zone Half-Width |
+| 18. Alerts | Alert storm cap, Level Alert Mode, Structure Alert Zone Half-Width, Alert Message Format |
 
 **Profile Row Scale** (Global Settings) is set to *Auto*: it sizes profile rows, naked POC bins and single-print blocks to the symbol's price, so NQ gets larger rows than ES without a separate mode. Pick a fixed scale (1x–100x) if a symbol loads slowly.
 
@@ -172,7 +190,7 @@ The free TradingView plan limits how many alerts you can have active at once.
 
 TradingView delivers updates to published scripts; there's nothing to download. The version shows in the dashboard header. If it still shows the old version after reloading the page, remove the Toolkit from the chart and add it again from Favorites.
 
-- A chart that already has the Toolkit keeps its saved settings. New settings start at their defaults (**Use Instrument Hours** on, **Level Alert Mode** Cross).
+- A chart that already has the Toolkit keeps its saved settings. New settings start at their defaults (**Use Instrument Hours** on, **Level Alert Mode** Cross, **Alert Message Format** Plain text).
 - Alerts created before an update keep running the old version. Delete them and create them again.
 
 ## Troubleshooting
@@ -188,6 +206,7 @@ TradingView delivers updates to published scripts; there's nothing to download. 
 | Profiles look shifted around a contract roll | On continuous symbols (ES1!), profiles switch to the new front contract once it out-trades the old one. During a roll week, TradingView's continuous symbol can still follow the expiring contract. |
 | A naked POC or other level sits where price never traded (for example above the all-time high) | B-ADJ is on, so levels from before a roll are back-adjusted. Turn B-ADJ off (bottom-right corner of the chart) to use the prices that actually traded. |
 | Level alerts fire on yesterday's levels | Delete the alert and create it again after pasting new levels. |
+| Nothing reaches Discord | Set **18. Alerts → Alert Message Format** to *Discord JSON*, then delete the alert and create it again with the Discord webhook URL under Notifications. Webhooks need a paid TradingView plan and two-factor authentication. |
 | "Too many indicators" | The free plan limits how many indicators fit on one chart. Remove one, or use a second chart. |
 
 ## 9. The other free Tatanka indicators
