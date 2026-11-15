@@ -92,6 +92,7 @@ The TradingView Toolkit follows the NinjaTrader one where Pine allows it. These 
 - **Profiles from every trade.** On TradingView the prior day's value (pdPOC, pdVAH, pdVAL and the 80% Rule) and the current Session and Weekly profile come from 1-minute bars. NinjaTrader builds them from every trade (tick data). On a fast NQ day the two POCs can sit 20 points or more apart.
 - **Levels file or link.** Pine can't read files or web links, so the Patreon levels link and the `{root}` levels file work on NinjaTrader only. On TradingView you paste the levels, and re-create the alert after each paste.
 - **Discord alerts on any plan.** NinjaTrader posts alerts to Discord itself. On TradingView they go through the alert's webhook, which needs a paid plan: see [Alerts in Discord](#alerts-in-discord). App, pop-up, sound and email notifications work on every plan.
+- **Spacing Discord posts.** NinjaTrader spaces its Discord posts out. TradingView sends each alert the moment it fires, and Pine can't delay one, so in a burst Discord can turn some away: see [Alerts in Discord](#alerts-in-discord).
 - **Unlimited drawings.** TradingView allows 500 lines, 500 boxes and 500 labels per script and removes the oldest first.
 
 ## 4. Daily levels
@@ -136,15 +137,19 @@ Tatanka Trading's daily ML levels for ES, NQ, CL and GC come in exactly this one
 3. **Condition:** Tatanka AMT, then **Any alert() function call**.
 4. Pick how you want to be notified and click **Create**.
 
-One TradingView alert covers every alert you switched on in the Toolkit. An alert storm cap limits how many fire in a rolling window (30 per 60 minutes by default).
+One TradingView alert covers every alert you switched on in the Toolkit. As on NinjaTrader (v1.2.4):
 
-**18. Alerts → Level Alert Mode** (v1.2.4): *Cross* (the default, as before), *Zone Entry* or *Both*. Zone Entry fires when price is inside a band around a level after the last bar closed outside it, for example "IBH Zone Entry @ 6812.25 (±1.00)". It covers every level-cross alert: IB, OVN, RTH VWAP, the prior day's, week's and month's highs and lows, the Weekly Open, the pd and pm value, the Developing POC, VAH and VAL, and the daily levels.
+- Each event is its own alert, such as "RES1 Cross Up @ 7758.25" or "PIVOT Cross Down @ 7745.25". A bar that moves through RES1 and RES2 sends two.
+- Crosses and Zone Entry compare each price update with the one before it. Price that crosses a level and comes back inside one bar sends both crosses.
+- Each event alerts at most once a bar, and only on live data.
+- An alert storm cap limits how many fire in a rolling window (30 per 60 minutes by default). Each alert counts once.
+
+**18. Alerts → Level Alert Mode** (v1.2.4): *Cross* (the default, as before), *Zone Entry* or *Both*. Zone Entry fires when price moves from outside a band around a level to inside it, for example "IBH Zone Entry @ 6812.25 (±1.00)". It covers every level-cross alert: IB, OVN, RTH VWAP, the prior day's, week's and month's highs and lows, the Weekly Open, the pd and pm value, the Developing POC, VAH and VAL, and the daily levels.
 
 - **Structure Alert Zone Half-Width (ticks):** the band on each side of a structural level, 4 ticks by default.
 - The daily levels use their own zone (**2. Daily Levels → Zone Size Mode**).
-- A level gives no Zone Entry on the bar it first appears, such as the IB as it completes.
-- Touch, inventory and 80% Rule alerts keep their own behavior.
-- The Developing POC, VAH and VAL are worked out on the last bar only, so their alerts fire on live bars only. The first live bar after a reload gives none, as on NinjaTrader.
+- A level is compared with the update before, so it gives no alert at the first live update, when it first appears (such as the IB as it completes), when its alert switches on, or when a fixed level changes price. The RTH VWAP and the Developing POC, VAH and VAL are compared as they move.
+- Touch, inventory and 80% Rule alerts keep their own behavior. The 80% Rule alerts when its bar closes.
 
 **Important:** a TradingView alert keeps the settings, including the pasted levels, from the moment you created it. After pasting new levels, or changing Level Alert Mode, the half-width, Use Instrument Hours or Alert Message Format, delete the alert and create it again. Every other Toolkit alert updates on its own.
 
@@ -159,7 +164,9 @@ NinjaTrader posts alerts to a Discord channel itself. On TradingView, the alert'
 3. Create the alert as above. Under **Notifications**, turn on **Webhook URL** and paste the Discord URL.
 4. Turn on Discord push notifications for that channel on your phone.
 
-Each alert then posts NinjaTrader's Discord message, for example `[ES1!] IBH Cross Up @ 6812.25 | close 6812.50 | 2026-11-13 09:45:00 CT`. TradingView sends a message that is valid JSON as JSON, which is what Discord needs, so leave the format on *Plain text* for alerts without a Discord webhook. Mentions are off, so no alert pings anyone. The alert's other notifications (app, pop-up, email) show the JSON text.
+Each alert then posts the message NinjaTrader posts, with TradingView's symbol name, for example `[ES1!] IBH Cross Up @ 6812.25 | close 6812.50 | 2026-11-13 09:45:00 CT`. TradingView sends a message that is valid JSON as JSON, which is what Discord needs, so leave the format on *Plain text* for alerts without a Discord webhook. Mentions are off, so no alert pings anyone. The alert's other notifications (app, pop-up, email) show the JSON text.
+
+TradingView sends each alert the moment it fires. NinjaTrader spaces its posts at least half a second apart and tries once more when Discord asks it to wait. When more than about 5 alerts fire within 2 seconds, for example price moving through the RTH VWAP and the Developing POC with Level Alert Mode on *Both*, Discord can turn some away. They still show in TradingView's alert log and its other notifications.
 
 ## 6. Settings map
 

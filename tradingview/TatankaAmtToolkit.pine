@@ -118,19 +118,15 @@ f_fmt_price(float price) =>
 string _sym_tag = "[" + syminfo.ticker + "] "
 
 // --- ALERT SYSTEM ---
-// Storm cap wrappers (f_alert_bar, f_alert_close) are defined after the
-// alertcap_* inputs in group g_gen below, because Pine v6 requires all
-// identifiers referenced inside a function to be declared beforehand.
-//
-// ALERT FREQUENCY POLICY:
-// All alerts go through one of two wrappers:
-//   f_alert_bar(msg)    → alert.freq_once_per_bar        (fires on first true within bar)
-//   f_alert_close(msg)  → alert.freq_once_per_bar_close  (fires only on confirmed close)
-//
-// Current assignment by category:
-//   • Structural crossings (IB, OVN, VWAP, PDH/PDL, pdVA, nPOC, Dev, pmVA, pmPOC,
-//     Pivot, RES/SUPP, Spike, Inventory Trap) → f_alert_bar
-//   • 80% Rule Confirmed → f_alert_close
+// Alerts are sent as NinjaTrader sends them (EmitAlerts, v1.2.4): one alert per event, each event once a bar, live
+// bars only, through the storm cap. The sender's state and helpers (al_*, f_al_event, f_al_watch) are defined after
+// the alertcap_* inputs below, because Pine v6 requires all identifiers referenced inside a function to be declared
+// beforehand.
+//   • nPOC touch, Inventory Trap and spike base touch: f_al_event where they happen
+//   • 80% Rule Confirmed: on the bar's closing update (rule80_alert)
+//   • Level crosses and Zone Entry (daily levels, IB, OVN, VWAP, pd/pw/pm, Weekly Open, Developing POC/VAH/VAL):
+//     f_al_watch in the LEVEL ALERTS section at the end, which compares each live update with the one before it and
+//     sends every event of the update
 
 // ==========================================
 // --- TYPES ---
@@ -445,7 +441,7 @@ amt_vres            = input.bool(false, "Use Manual Bin Size", group=g_npoc)
 amt_res_val         = input.float(0.25, "Manual Bin Size", minval=0.0001, group=g_npoc)
 lbl_npoc     = input.bool(true, "Show Labels", group=g_npoc)
 npoc_lb_size        = input.string("Small", "Label Size", options=["Tiny", "Small", "Normal", "Large", "Huge"], group=g_npoc)
-npoc_lb_offset      = input.int(2, "Label Offset", group=g_npoc)
+npoc_lb_offset      = input.int(2, "Label Offset", minval=-50, maxval=200, group=g_npoc)
 npoc_txt_c          = input.color(color.new(color.white, 100), "Label Text Color", group=g_npoc, tooltip=TXT_TIP)
 npoc_alert          = input.bool(true, "Alert nPOC Touch", group=g_npoc)
 
@@ -456,7 +452,7 @@ inv_start_h         = input.int(17, "Globex Start Hour (CT)", minval=0, maxval=2
 inv_end_h           = input.int(8, "RTH Open Hour (CT)", minval=0, maxval=23, group=g_inv)
 inv_end_m           = input.int(30, "RTH Open Minute", minval=0, maxval=59, group=g_inv)
 inv_c_settle        = input.color(color.gray, "Settle Color", group=g_inv)
-inv_settle_width    = input.int(1, "Settle Line Width", group=g_inv)
+inv_settle_width    = input.int(1, "Settle Line Width", minval=1, maxval=10, group=g_inv)
 inv_settle_style    = input.string("Dashed", "Settle Line Style", options=["Solid", "Dashed", "Dotted"], group=g_inv)
 inv_c_trap          = input.color(color.new(#00FF00, 0), "Trap Color", group=g_inv)
 inv_width           = input.int(1, "Trap Line Width", group=g_inv)
@@ -661,47 +657,6 @@ f_alert_msg(string msg) =>
     t := str.length(t) > 1900 ? str.substring(t, 0, 1900) : t
     alert_format == "Discord JSON" ? '{"allowed_mentions":{"parse":[]},"content":"' + str.replace_all(str.replace_all(str.replace_all(t, "\\", "\\\\"), '"', '\\"'), "\n", "\\u000a") + '"}' : msg
 
-// --- Storm cap state & wrappers ---
-// State is held in arrays (mutable inside functions in Pine v6).
-// _alertcap_warned_arr is a 1-element array used as a bool cell;
-// direct scalar reassignment of a var bool isn't allowed inside functions.
-var int[]  _alertcap_stamps      = array.new_int(0)
-var int[]  _alertcap_warned_arr  = array.from(0)   // [0]=0 not warned, 1 warned
-
-// Shared admission check. Returns true if the alert should fire this tick.
-// Also emits the warning alert on the first cap-breach after a clean window.
-f_alertcap_admit() =>
-    bool _ok = true
-    if alertcap_enable
-        int _win_ms = alertcap_window_min * 60 * 1000
-        int _cutoff = time - _win_ms
-        // Trim expired stamps (oldest first)
-        while array.size(_alertcap_stamps) > 0 and array.get(_alertcap_stamps, 0) < _cutoff
-            array.shift(_alertcap_stamps)
-        int _size = array.size(_alertcap_stamps)
-        // Reset warning latch once back under cap
-        if array.get(_alertcap_warned_arr, 0) == 1 and _size < alertcap_max
-            array.set(_alertcap_warned_arr, 0, 0)
-        if _size < alertcap_max
-            array.push(_alertcap_stamps, time)
-            _ok := true
-        else
-            if array.get(_alertcap_warned_arr, 0) == 0
-                array.set(_alertcap_warned_arr, 0, 1)
-                alert(f_alert_msg(_sym_tag + "Alert storm cap reached (" + str.tostring(alertcap_max) + "/" + str.tostring(alertcap_window_min) + "m). Further alerts suppressed."), alert.freq_once_per_bar)
-            _ok := false
-    _ok
-
-// Fire at once-per-bar frequency (with cap).
-f_alert_bar(string msg) =>
-    if f_alertcap_admit()
-        alert(f_alert_msg(msg), alert.freq_once_per_bar)
-
-// Fire at once-per-bar-close frequency (with cap).
-f_alert_close(string msg) =>
-    if f_alertcap_admit()
-        alert(f_alert_msg(msg), alert.freq_once_per_bar_close)
-
 // --- Level Alert Mode (18. Alerts, v1.2.4) ---
 // Each level-cross alert fires on crosses, on entries into a band around the level (Zone Entry), or both, as
 // NinjaTrader's LevelAlertTracker. Structural lines use a band of Structure Alert Zone Half-Width ticks; the
@@ -710,12 +665,6 @@ bool  alert_on_cross = lvl_alert_mode != "Zone Entry"
 bool  alert_on_zone  = lvl_alert_mode != "Cross"
 float alert_zone_hw  = alert_zone_ticks * syminfo.mintick
 
-// The close is inside the level's band and the bar before's close wasn't inside the band then. A level that was
-// na on the bar before has nothing to enter from and doesn't fire, as NinjaTrader's LevelAlertTracker needs the
-// last bar's observation: the IB on the bar it completes, the Developing POC/VAH/VAL on the first live bar.
-// Called on every bar (as ta.cross* is) so its history stays whole.
-f_zone_in(float _lvl, float _hw) => not na(_lvl) and not na(_lvl[1]) and math.abs(close - _lvl) <= _hw and not (math.abs(close[1] - _lvl[1]) <= _hw[1])
-
 // A band's half-width at the instrument's decimals (at most 4), not snapped to a tick: an ATR zone's ±1.117
 // reads ±1.12, not ±1.00 (NinjaTrader's MathEx.Width).
 string _mintick_str = str.tostring(syminfo.mintick)
@@ -723,14 +672,51 @@ int    mintick_dec  = math.min(4, na(str.pos(_mintick_str, ".")) ? 0 : str.lengt
 string width_fmt    = mintick_dec == 0 ? "0" : "0." + str.substring("0000", 0, mintick_dec)
 f_fmt_width(float _w) => str.tostring(_w, width_fmt)
 
-// One structural level's alerts: _up/_dn (crosses) and _zone (Zone Entry) already hold the level's own switches.
-f_level_alerts(string _name, float _lvl, bool _up, bool _dn, bool _zone, float _hw) =>
-    if alert_on_cross and _up
-        f_alert_bar(_sym_tag + _name + " Cross Up @ " + f_fmt_price(_lvl) + " | close " + f_fmt_price(close))
-    if alert_on_cross and _dn
-        f_alert_bar(_sym_tag + _name + " Cross Down @ " + f_fmt_price(_lvl) + " | close " + f_fmt_price(close))
-    if alert_on_zone and _zone
-        f_alert_bar(_sym_tag + _name + " Zone Entry @ " + f_fmt_price(_lvl) + " (±" + f_fmt_width(_hw) + ") | close " + f_fmt_price(close))
+// --- The alert sender (NinjaTrader's EmitAlerts and LevelAlertTracker, v1.2.4) ---
+// Every event is its own alert, sent once a bar under its key (a level's name + Up, Down or Zone; nPOC + kind + price;
+// Inventory; Spike; Rule80), and each counts once toward the storm cap. Live bars only, as on NinjaTrader. Events are
+// listed as they come up (f_al_event, f_al_watch) and sent in the LEVEL ALERTS section at the end, which holds the
+// state below. A live bar runs on every price update; varip keeps these values from one update to the next.
+varip int    al_bar    = -1     // the live bar al_sent is for
+varip string al_sent   = ""     // the events sent on it: "|IBHUp||RES2Zone|"
+varip float  al_pclose = na     // the close at the last update
+varip string al_seen   = ""     // the levels checked at the last update: "|name;price;half-width" each
+varip string al_stamps = ""     // storm cap: the bar time of each alert sent in the window, oldest first: "t1,t2"
+varip bool   al_warned = false  // the storm cap's warning was sent
+// This update's events, in order: key and text.
+array<string> al_keys  = array.new_string()
+array<string> al_texts = array.new_string()
+
+f_al_event(string key, string text) =>
+    if barstate.isrealtime
+        array.push(al_keys, key)
+        array.push(al_texts, text)
+
+// One level at this update (LevelAlertTracker.Observe), compared with the last update: Cross Up from at or below the
+// level to above it, Cross Down the other way, Zone Entry from outside the band to inside it, as Level Alert Mode
+// sets. A level that wasn't checked at the last update (na, its alert off, or the first live update) gives none, and
+// so does a fixed level whose price changed; a moving one (RTH VWAP, Developing POC/VAH/VAL) is compared as it moves.
+// Returns this update's record of the level for the next one ("" when it isn't checked).
+f_al_watch(string name, float lvl, bool armed, bool moving, float hw) =>
+    string rec = ""
+    if barstate.isrealtime and armed and not na(lvl)
+        string key = "|" + name + ";"
+        int at = str.pos(al_seen, key)
+        if not na(at) and not na(al_pclose)
+            string rest = str.substring(al_seen, at + str.length(key))
+            int stop = str.pos(rest, "|")
+            array<string> f = str.split(na(stop) ? rest : str.substring(rest, 0, stop), ";")
+            float p_lvl = str.tonumber(array.get(f, 0))
+            float p_hw = str.tonumber(array.get(f, 1))
+            if moving or math.abs(p_lvl - lvl) < syminfo.mintick * 0.001
+                if alert_on_cross and al_pclose <= p_lvl and close > lvl
+                    f_al_event(name + "Up", name + " Cross Up @ " + f_fmt_price(lvl))
+                if alert_on_cross and al_pclose >= p_lvl and close < lvl
+                    f_al_event(name + "Down", name + " Cross Down @ " + f_fmt_price(lvl))
+                if alert_on_zone and not (math.abs(al_pclose - p_lvl) <= p_hw) and math.abs(close - lvl) <= hw
+                    f_al_event(name + "Zone", name + " Zone Entry @ " + f_fmt_price(lvl) + " (±" + f_fmt_width(hw) + ")")
+        rec := key + str.tostring(lvl, "0.##########") + ";" + str.tostring(hw, "0.##########")
+    rec
 
 // ==========================================
 // --- GLOBAL PROFILE CALCULATION (GRAND UNIFICATION) ---
@@ -897,19 +883,8 @@ if ib_enable and (not ib_ins) and (not ib_ins[1]) and ib_can_ext
         if ib_show_mid
             label.set_x(ib_lb_m, bar_index + ib_lbl_offset)
 
-bool ib_h_rollover = not na(current_ib_high) and not na(current_ib_high[1]) and current_ib_high != current_ib_high[1]
-bool ib_l_rollover = not na(current_ib_low) and not na(current_ib_low[1]) and current_ib_low != current_ib_low[1]
-// Cross checks run on every bar (not inside the alert conditions) so ta.cross* keeps its history.
-bool x_up_current_ib_high = ta.crossover(close, current_ib_high)
-bool x_dn_current_ib_high = ta.crossunder(close, current_ib_high)
-bool x_up_current_ib_low = ta.crossover(close, current_ib_low)
-bool x_dn_current_ib_low = ta.crossunder(close, current_ib_low)
-bool z_in_current_ib_high = f_zone_in(current_ib_high, alert_zone_hw)
-bool z_in_current_ib_low = f_zone_in(current_ib_low, alert_zone_hw)
-bool ib_h_ok = ib_enable and ib_alert_ibh and not ib_ins and ib_alert_active and not na(current_ib_high) and not ib_h_rollover
-bool ib_l_ok = ib_enable and ib_alert_ibl and not ib_ins and ib_alert_active and not na(current_ib_low) and not ib_l_rollover
-f_level_alerts("IBH", current_ib_high, ib_h_ok and x_up_current_ib_high, ib_h_ok and x_dn_current_ib_high, ib_h_ok and z_in_current_ib_high, alert_zone_hw)
-f_level_alerts("IBL", current_ib_low, ib_l_ok and x_up_current_ib_low, ib_l_ok and x_dn_current_ib_low, ib_l_ok and z_in_current_ib_low, alert_zone_hw)
+// IBH/IBL alerts (sent in LEVEL ALERTS): after the IB, inside the IB alert window.
+bool ib_alert_on = ib_enable and not ib_ins and ib_alert_active
 
 // ==========================================
 // --- MODULE 2: AMT STRUCTURE LOGIC ---
@@ -949,17 +924,8 @@ if amt_is_del and not na(l_amtHigh)
     line.delete(l_amtHigh), line.delete(l_amtLow), label.delete(lb_amtHigh), label.delete(lb_amtLow)
     l_amtHigh := na, l_amtLow := na
 
-bool x_up_amt_pmHigh = ta.crossover(close, amt_pmHigh)
-bool x_dn_amt_pmHigh = ta.crossunder(close, amt_pmHigh)
-bool x_up_amt_pmLow = ta.crossover(close, amt_pmLow)
-bool x_dn_amt_pmLow = ta.crossunder(close, amt_pmLow)
-bool z_in_amt_pmHigh = f_zone_in(amt_pmHigh, alert_zone_hw)
-bool z_in_amt_pmLow = f_zone_in(amt_pmLow, alert_zone_hw)
-bool amt_alert_on = amt_alert_ovn and amt_enable and not amt_inSess and not na(amt_pmHigh) and not na(l_amtHigh)
-bool amt_h_ok = amt_alert_on and not (not na(amt_pmHigh[1]) and amt_pmHigh != amt_pmHigh[1])
-bool amt_l_ok = amt_alert_on and not (not na(amt_pmLow[1])  and amt_pmLow  != amt_pmLow[1])
-f_level_alerts("OVN High", amt_pmHigh, amt_h_ok and x_up_amt_pmHigh, amt_h_ok and x_dn_amt_pmHigh, amt_h_ok and z_in_amt_pmHigh, alert_zone_hw)
-f_level_alerts("OVN Low", amt_pmLow, amt_l_ok and x_up_amt_pmLow, amt_l_ok and x_dn_amt_pmLow, amt_l_ok and z_in_amt_pmLow, alert_zone_hw)
+// OVN High/Low alerts (sent in LEVEL ALERTS): while the lines are drawn, after the overnight session.
+bool amt_alert_on = amt_alert_ovn and amt_enable and not amt_inSess and not na(l_amtHigh)
 
 // 2. RTH VWAP
 vwap_h_val = hour(time, u_tz), vwap_m_val = minute(time, u_tz)
@@ -979,11 +945,8 @@ if vwap_enable
 vwap_val = (vwap_enable and vwap_in_rth and v_sumVol > 0) ? v_sumSrc / v_sumVol : na
 plot(vwap_val, "ES RTH VWAP", color=vwap_in_rth ? color.new(vwap_col, 50) : na, style=plot.style_linebr, linewidth=vwap_width, linestyle=vwap_style == "Dashed" ? plot.linestyle_dashed : vwap_style == "Dotted" ? plot.linestyle_dotted : plot.linestyle_solid)
 
-bool x_up_vwap_val = ta.crossover(close, vwap_val)
-bool x_dn_vwap_val = ta.crossunder(close, vwap_val)
-bool z_in_vwap_val = f_zone_in(vwap_val, alert_zone_hw)
-bool vwap_alert_ok = vwap_alert and vwap_in_rth and not na(vwap_val) and vwap_in_rth[1]
-f_level_alerts("RTH VWAP", vwap_val, vwap_alert_ok and x_up_vwap_val, vwap_alert_ok and x_dn_vwap_val, vwap_alert_ok and z_in_vwap_val, alert_zone_hw)
+// RTH VWAP alert (sent in LEVEL ALERTS): from the second bar of its window, as NinjaTrader's (this bar and the last in it).
+bool vwap_alert_ok = vwap_alert and vwap_in_rth and vwap_in_rth[1]
 
 // 3. Prev Day Levels
 [d_high, d_low] = request.security(chart_sym, 'D', [high[1], low[1]], lookahead=barmerge.lookahead_on)
@@ -1080,30 +1043,9 @@ if pw_enable and barstate.islast
     if pw_showL and not na(pw_Low_val) and f_lbl_on(lbl_pw)
         lb_pwL := label.new(bar_index + pw_offset, pw_Low_val, "pwLow: " + f_fmt_price(pw_Low_val), color=color(na), textcolor=pw_c_txt, style=label.style_label_left, size=get_size(pw_lb_size_in), textalign=text.align_right)
 
-bool x_up_pd_High = ta.crossover(close, pd_High)
-bool x_dn_pd_High = ta.crossunder(close, pd_High)
-bool x_up_pd_Low = ta.crossover(close, pd_Low)
-bool x_dn_pd_Low = ta.crossunder(close, pd_Low)
-bool z_in_pd_High = f_zone_in(pd_High, alert_zone_hw)
-bool z_in_pd_Low = f_zone_in(pd_Low, alert_zone_hw)
-// Alerts only for lines that are drawn (v1.2.2): a section or line switched off doesn't alert.
-bool pd_alert_on = pd_alert_hl and pd_enable and not na(pd_High)
-bool pd_h_ok = pd_alert_on and pd_showH and not (not na(pd_High[1]) and pd_High != pd_High[1])
-bool pd_l_ok = pd_alert_on and pd_showL and not (not na(pd_Low[1])  and pd_Low  != pd_Low[1])
-f_level_alerts("PDH", pd_High, pd_h_ok and x_up_pd_High, pd_h_ok and x_dn_pd_High, pd_h_ok and z_in_pd_High, alert_zone_hw)
-f_level_alerts("PDL", pd_Low, pd_l_ok and x_up_pd_Low, pd_l_ok and x_dn_pd_Low, pd_l_ok and z_in_pd_Low, alert_zone_hw)
-
-bool x_up_pw_High_val = ta.crossover(close, pw_High_val)
-bool x_dn_pw_High_val = ta.crossunder(close, pw_High_val)
-bool x_up_pw_Low_val = ta.crossover(close, pw_Low_val)
-bool x_dn_pw_Low_val = ta.crossunder(close, pw_Low_val)
-bool z_in_pw_High_val = f_zone_in(pw_High_val, alert_zone_hw)
-bool z_in_pw_Low_val = f_zone_in(pw_Low_val, alert_zone_hw)
-bool pw_alert_on = pw_alert_hl and pw_enable and not na(pw_High_val)
-bool pw_h_ok = pw_alert_on and pw_showH and not (not na(pw_High_val[1]) and pw_High_val != pw_High_val[1])
-bool pw_l_ok = pw_alert_on and pw_showL and not (not na(pw_Low_val[1])  and pw_Low_val  != pw_Low_val[1])
-f_level_alerts("pwHigh", pw_High_val, pw_h_ok and x_up_pw_High_val, pw_h_ok and x_dn_pw_High_val, pw_h_ok and z_in_pw_High_val, alert_zone_hw)
-f_level_alerts("pwLow", pw_Low_val, pw_l_ok and x_up_pw_Low_val, pw_l_ok and x_dn_pw_Low_val, pw_l_ok and z_in_pw_Low_val, alert_zone_hw)
+// PDH/PDL and pwHigh/pwLow alerts (sent in LEVEL ALERTS): only for lines that are drawn (v1.2.2).
+bool pd_alert_on = pd_alert_hl and pd_enable
+bool pw_alert_on = pw_alert_hl and pw_enable
 
 // 4. CC VAH/VAL/POC (DAILY) - USES SHARED LTF DATA
 
@@ -1150,11 +1092,7 @@ if wk_sunday_open
 
 plot(wk_showOpen and not na(wk_open_price) ? wk_open_price : na, 'Weekly Open', color=wk_c_open, linewidth=wk_open_width, style=plot.style_linebr, linestyle=wk_open_style == "Dashed" ? plot.linestyle_dashed : wk_open_style == "Dotted" ? plot.linestyle_dotted : plot.linestyle_solid)
 
-bool x_up_wk_open_price = ta.crossover(close, wk_open_price)
-bool x_dn_wk_open_price = ta.crossunder(close, wk_open_price)
-bool z_in_wk_open_price = f_zone_in(wk_open_price, alert_zone_hw)
-bool wk_open_ok = wk_alert_open and wk_showOpen and not na(wk_open_price) and not (not na(wk_open_price[1]) and wk_open_price != wk_open_price[1])
-f_level_alerts("Weekly Open", wk_open_price, wk_open_ok and x_up_wk_open_price, wk_open_ok and x_dn_wk_open_price, wk_open_ok and z_in_wk_open_price, alert_zone_hw)
+bool wk_open_ok = wk_alert_open and wk_showOpen   // Weekly Open alert, sent in LEVEL ALERTS
 var label wk_openLabel = na
 if barstate.islast
     label.delete(wk_openLabel)
@@ -1165,6 +1103,7 @@ cc_is_active = cc_enable and not na(cc_dOpen) and (cc_dOpen > cc_ref_vah or cc_d
 
 var int va_entry_ts = na
 var bool rule_80_confirmed = false
+bool rule80_alert = false   // the 80% Rule's alert, sent on the bar's closing update after the other events (LEVEL ALERTS)
 
 cc_newbarSess = ta.change(time('D')) != 0 
 if cc_newbarSess
@@ -1179,8 +1118,8 @@ if cc_is_active and in_sess
             va_entry_ts := time
         if (time - va_entry_ts) >= (60 * 60 * 1000) and not rule_80_confirmed
             rule_80_confirmed := true
-            if cc_alert_80
-                f_alert_close(_sym_tag + "80% Rule Confirmed | close " + f_fmt_price(close))
+            if cc_alert_80 and barstate.isconfirmed
+                rule80_alert := true
     else
         if not rule_80_confirmed
             va_entry_ts := na
@@ -1231,22 +1170,7 @@ if cc_enable and barstate.islast and not na(cc_p_vah) and f_lbl_on(lbl_pdv)
     if pdv_show_poc
         lb_cc_poc := label.new(bar_index+cc_lb_offset, cc_p_poc, "pdPOC: "+f_fmt_price(cc_p_poc), color=color(na), textcolor=f_txt(cc_txt_c, pd_poc_c), style=label.style_label_left, size=get_size(cc_lb_size_in))
 
-bool x_up_cc_p_vah = ta.crossover(close, cc_p_vah)
-bool x_dn_cc_p_vah = ta.crossunder(close, cc_p_vah)
-bool x_up_cc_p_val = ta.crossover(close, cc_p_val)
-bool x_dn_cc_p_val = ta.crossunder(close, cc_p_val)
-bool x_up_cc_p_poc = ta.crossover(close, cc_p_poc)
-bool x_dn_cc_p_poc = ta.crossunder(close, cc_p_poc)
-bool z_in_cc_p_vah = f_zone_in(cc_p_vah, alert_zone_hw)
-bool z_in_cc_p_val = f_zone_in(cc_p_val, alert_zone_hw)
-bool z_in_cc_p_poc = f_zone_in(cc_p_poc, alert_zone_hw)
-bool cc_alert_on = cc_alert_va and cc_enable and not na(cc_p_vah)
-bool cc_vah_ok = cc_alert_on and pdv_show_vah and not (not na(cc_p_vah[1]) and cc_p_vah != cc_p_vah[1])
-bool cc_val_ok = cc_alert_on and pdv_show_val and not (not na(cc_p_val[1]) and cc_p_val != cc_p_val[1])
-bool cc_poc_ok = cc_alert_on and pdv_show_poc and not (not na(cc_p_poc[1]) and cc_p_poc != cc_p_poc[1])
-f_level_alerts("pdVAH", cc_p_vah, cc_vah_ok and x_up_cc_p_vah, cc_vah_ok and x_dn_cc_p_vah, cc_vah_ok and z_in_cc_p_vah, alert_zone_hw)
-f_level_alerts("pdVAL", cc_p_val, cc_val_ok and x_up_cc_p_val, cc_val_ok and x_dn_cc_p_val, cc_val_ok and z_in_cc_p_val, alert_zone_hw)
-f_level_alerts("pdPOC", cc_p_poc, cc_poc_ok and x_up_cc_p_poc, cc_poc_ok and x_dn_cc_p_poc, cc_poc_ok and z_in_cc_p_poc, alert_zone_hw)
+bool cc_alert_on = cc_alert_va and cc_enable   // pdPOC/pdVAH/pdVAL alerts, sent in LEVEL ALERTS
 
 // 5. Naked POCs (daily, weekly, monthly), built bin for bin like the NinjaTrader port, from the
 // roll-selected bars (see ROLL SOURCE).
@@ -1316,7 +1240,7 @@ f_npoc(string _tf, bool _show, int _width, string _kind, color _col) =>
                         array.remove(_lines, i)
                         array.remove(_pocs, i)
                         if npoc_alert
-                            f_alert_bar(_sym_tag + _kind + " nPOC Touch @ " + f_fmt_price(_p) + " | close " + f_fmt_price(close))
+                            f_al_event("nPOC" + _kind + f_fmt_price(_p), _kind + " nPOC Touch @ " + f_fmt_price(_p))
     // Labels are rebuilt on the last bar only.
     if barstate.islast
         while array.size(_lbls) > 0
@@ -1406,7 +1330,7 @@ else
 // has already touched the settlement line (trap resolved → label shows SETTLE), no alert.
 int _targetMin = inv_end_run
 if inv_alert and inv_enable and inv_trapLatched and not inv_alertFired and _curMin >= _targetMin and _curMin < _targetMin + 30
-    f_alert_bar(_sym_tag + "Inventory Trap Active @ " + f_fmt_price(inv_fixedSettle) + " | close " + f_fmt_price(close))
+    f_al_event("Inventory", "Inventory Trap Active @ " + f_fmt_price(inv_fixedSettle))
     inv_alertFired := true
 
 // 7. Late Spike
@@ -1490,7 +1414,7 @@ if not na(activeSpikeLine)
         if touched
             line.delete(activeSpikeLine), label.delete(activeSpikeLabel)
             if spike_alert
-                f_alert_bar(_sym_tag + "Spike Base Touch @ " + f_fmt_price(activeSpikeLevel) + " | close " + f_fmt_price(close))
+                f_al_event("Spike", "Spike Base Touch @ " + f_fmt_price(activeSpikeLevel))
             activeSpikeLine := na, activeSpikeLabel := na, activeSpikeLevel := na, activeSpikeColor := na
 
 // ==========================================
@@ -2151,22 +2075,7 @@ if barstate.islast
                 mvp_lb_val := label.new(_mvp_end_x, cval, "Developing VAL: " + f_fmt_price(cval), style=label.style_label_left, color=color(na), textcolor=f_txt(mvp_txt_c, mvp_c_levels), size=get_size(mvp_lb_size))
 
 mvp_in_time = not na(time(timeframe.period, mvp_alert_run, u_tz))
-bool x_up_dev_poc_price = ta.crossover(close, dev_poc_price)
-bool x_dn_dev_poc_price = ta.crossunder(close, dev_poc_price)
-bool x_up_dev_vah_price = ta.crossover(close, dev_vah_price)
-bool x_dn_dev_vah_price = ta.crossunder(close, dev_vah_price)
-bool x_up_dev_val_price = ta.crossover(close, dev_val_price)
-bool x_dn_dev_val_price = ta.crossunder(close, dev_val_price)
-bool z_in_dev_poc_price = f_zone_in(dev_poc_price, alert_zone_hw)
-bool z_in_dev_vah_price = f_zone_in(dev_vah_price, alert_zone_hw)
-bool z_in_dev_val_price = f_zone_in(dev_val_price, alert_zone_hw)
-bool mvp_alert_on = mvp_use_cur_alerts and mvp_master and mvp_in_time
-bool dev_poc_ok = mvp_alert_on and mvp_show_poc and not na(dev_poc_price)
-bool dev_vah_ok = mvp_alert_on and mvp_show_vah and not na(dev_vah_price)
-bool dev_val_ok = mvp_alert_on and mvp_show_val and not na(dev_val_price)
-f_level_alerts("Developing POC", dev_poc_price, dev_poc_ok and x_up_dev_poc_price, dev_poc_ok and x_dn_dev_poc_price, dev_poc_ok and z_in_dev_poc_price, alert_zone_hw)
-f_level_alerts("Developing VAH", dev_vah_price, dev_vah_ok and x_up_dev_vah_price, dev_vah_ok and x_dn_dev_vah_price, dev_vah_ok and z_in_dev_vah_price, alert_zone_hw)
-f_level_alerts("Developing VAL", dev_val_price, dev_val_ok and x_up_dev_val_price, dev_val_ok and x_dn_dev_val_price, dev_val_ok and z_in_dev_val_price, alert_zone_hw)
+bool mvp_alert_on = mvp_use_cur_alerts and mvp_master and mvp_in_time   // Developing POC/VAH/VAL alerts, sent in LEVEL ALERTS
 
 // ==========================================
 // --- MODULE 5: DAILY LEVELS LOGIC ---
@@ -2182,7 +2091,6 @@ var lvl_bullLevels = array.new<float>()
 var lvl_bearLevels = array.new<float>()
 var lvl_bullFlipped = array.new<bool>()
 var lvl_bearFlipped = array.new<bool>()
-var float lvl_prevClose = na
 
 var lvl_linesList = array.new<line>()
 var lvl_labelsList = array.new<label>()
@@ -2309,20 +2217,33 @@ f_lvl_split(string _s, string _sep) =>
         p := str.pos(rest, _sep)
     array.push(out, rest)
     out
-// A line as NinjaTrader trims it: spaces, and the backticks and bold stars of a copied Discord message, off both ends.
+// White space as .NET reads it (Trim(), and \s in its regexes): ASCII's and Unicode's spaces. A no-break space comes
+// with a copied message; Pine's str.trim and \s take only ASCII's. The string holds the characters U+00A0, U+1680,
+// U+2000 to U+200A, U+202F, U+205F and U+3000; LVL_BOM holds U+FEFF, the byte order mark.
+string LVL_USP = "               　"
+string LVL_BOM = "﻿"
+string LVL_WS  = "[\\s" + LVL_USP + "]"
+// .NET's Trim(): white space off both ends, Unicode's spaces too.
+f_lvl_wtrim(string _s) =>
+    string rest = str.substring(_s, str.length(str.match(_s, "^" + LVL_WS + "+")))
+    str.substring(rest, 0, str.length(rest) - str.length(str.match(rest, LVL_WS + "+$")))
+// A line as NinjaTrader trims it (Trim(), then Trim('\uFEFF', '`', '*', ' ', '\t')): white space, then byte order marks,
+// the backticks and bold stars of a copied Discord message, spaces and tabs, off both ends.
 f_lvl_trim(string _s) =>
-    string r = str.trim(_s)
+    string r = f_lvl_wtrim(_s)
     bool more = true
     while more
         string a = str.length(r) > 0 ? str.substring(r, 0, 1) : ""
         string z = str.length(r) > 0 ? str.substring(r, str.length(r) - 1) : ""
-        more := a == "`" or a == "*" or z == "`" or z == "*"
-        r := not more ? r : str.length(r) == 1 ? "" : str.trim(str.substring(r, a == "`" or a == "*" ? 1 : 0, z == "`" or z == "*" ? str.length(r) - 1 : str.length(r)))
+        bool cut_a = a == "`" or a == "*" or a == LVL_BOM
+        bool cut_z = z == "`" or z == "*" or z == LVL_BOM
+        more := cut_a or cut_z
+        r := not more ? r : str.length(r) == 1 ? "" : str.trim(str.substring(r, cut_a ? 1 : 0, cut_z ? str.length(r) - 1 : str.length(r)))
     r
 // A price as NinjaTrader reads it (double.TryParse, NumberStyles.Float, invariant): a sign, decimals and an exponent,
 // no thousands separator or other text; na otherwise.
 f_lvl_num(string _s) =>
-    string t = str.trim(_s)
+    string t = f_lvl_wtrim(_s)
     string mant = str.match(t, "^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)")
     bool ok = mant != "" and str.match(t, "^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$") == t
     string digs = str.replace(str.replace(mant, "+", ""), "-", "")
@@ -2347,7 +2268,7 @@ f_lvl_paste(string _line, float[] _res, float[] _sup) =>
     string err = na(dt) ? "The paste line must start with a YYYY-MM-DD date." : ""
     for item in items
         float p = f_lvl_num(item)
-        err := err != "" ? err : na(p) ? "Invalid price in the paste line: '" + str.trim(item) + "'. Use decimal prices separated by commas." : ""
+        err := err != "" ? err : na(p) ? "Invalid price in the paste line: '" + f_lvl_wtrim(item) + "'. Use decimal prices separated by commas." : ""
         if err != ""
             break
         array.push(prices, p)
@@ -2391,19 +2312,19 @@ f_lvl_parse(string _text, float[] _res, float[] _sup) =>
         for part in parts
             string ln = f_lvl_trim(part)
             string up = str.upper(ln)
-            string after = str.trim(str.substring(ln, nz(str.pos(ln, ":"), -1) + 1))
+            string after = f_lvl_wtrim(str.substring(ln, nz(str.pos(ln, ":"), -1) + 1))
             if err != "" or ln == "" or str.startswith(ln, "#") or str.match(ln, "^[UVND]\\|") != ""
                 continue
-            if str.match(ln, "^[0-9]{4}-[0-9]{2}-[0-9]{2}\\s*,") != ""
+            if str.match(ln, "^[0-9]{4}-[0-9]{2}-[0-9]{2}" + LVL_WS + "*,") != ""
                 err := paste != "" ? "Use one paste line per symbol." : ""
                 paste := ln
-            else if str.match(up, "^(DATE|TRADING DATE)\\s*:") != ""
+            else if str.match(up, "^(DATE|TRADING DATE)" + LVL_WS + "*:") != ""
                 err := not na(hdr_date) or na(f_lvl_date(after)) ? "Use one Date: YYYY-MM-DD line." : ""
                 hdr_date := f_lvl_date(after)
-            else if str.match(up, "^SYMBOL\\s*:\\s*[A-Z0-9]+\\s*$") != ""
+            else if str.match(up, "^SYMBOL" + LVL_WS + "*:" + LVL_WS + "*[A-Z0-9]+" + LVL_WS + "*$") != ""
                 err := sym != "" ? "Use one Symbol: line." : ""
                 sym := str.upper(after)
-            else if lab_err == "" and str.match(up, "^(PIVOT LEVEL|RESISTANCE LEVELS|SUPPORT LEVELS)\\s*:") != ""
+            else if lab_err == "" and str.match(up, "^(PIVOT LEVEL|RESISTANCE LEVELS|SUPPORT LEVELS)" + LVL_WS + "*:") != ""
                 int kind = str.startswith(up, "P") ? 0 : str.startswith(up, "R") ? -1 : 1
                 string name = str.substring(ln, 0, kind == 0 ? 11 : kind < 0 ? 17 : 14)
                 array<string> vals = f_lvl_split(after, ",")
@@ -2443,7 +2364,6 @@ f_lvl_parse(string _text, float[] _res, float[] _sup) =>
     [err, pivot, dt, sym]
 
 var string lvl_prevLevelsText = ""
-var int lvl_parse_bar = -1
 var string lvl_error = ""   // why the pasted levels were rejected ("" when they loaded)
 var int lvl_date = na       // their date (yyyymmdd), from the paste line or a Date: line, for STALE LEVELS
 if lvl_text != lvl_prevLevelsText
@@ -2452,8 +2372,8 @@ if lvl_text != lvl_prevLevelsText
     array.clear(lvl_bearLevels)
     lvl_error := ""
     lvl_date := na
-    // Blank (or only spaces): no daily levels and nothing to report.
-    if str.length(str.trim(lvl_text)) > 0
+    // Blank (or only white space): no daily levels and nothing to report.
+    if str.length(f_lvl_wtrim(lvl_text)) > 0
         [l_err, l_pivot, l_date, l_sym] = f_lvl_parse(lvl_text, lvl_bullLevels, lvl_bearLevels)
         // Another symbol's levels by their Symbol: line (a micro reads its parent's).
         string chart_root = f_lvl_root(str.upper(syminfo.root))
@@ -2467,7 +2387,6 @@ if lvl_text != lvl_prevLevelsText
     lvl_bullFlipped := array.new<bool>(array.size(lvl_bullLevels), false)
     lvl_bearFlipped := array.new<bool>(array.size(lvl_bearLevels), false)
     lvl_prevLevelsText := lvl_text
-    lvl_parse_bar := bar_index
 
 var int lvl_last_drawn_bar = -1
 var string lvl_last_drawn_text = ""
@@ -2476,42 +2395,7 @@ if barstate.islast and (bar_index != lvl_last_drawn_bar or lvl_text != lvl_last_
     lvl_last_drawn_bar := bar_index
     lvl_last_drawn_text := lvl_text
 
-// --- DAILY LEVEL ALERTS (aggregated loop alerts, paste-bar guard) ---
-// The zone the last bar's close was measured against (Zone Entry, v1.2.4).
-float lvl_prevHalfZone = lvl_halfZone[1]
-// One daily level's alert text this bar as Level Alert Mode sets it ("" for none): Cross Up/Down from the last
-// bar's close, and/or Zone Entry into its zone from outside the last bar's.
-f_level_events(string _name, float _lvl) =>
-    string _x = not alert_on_cross ? "" : lvl_prevClose <= _lvl and close > _lvl ? _name + " Cross Up @ " + f_fmt_price(_lvl) : lvl_prevClose >= _lvl and close < _lvl ? _name + " Cross Down @ " + f_fmt_price(_lvl) : ""
-    string _z = alert_on_zone and math.abs(close - _lvl) <= lvl_halfZone and not (math.abs(lvl_prevClose - _lvl) <= lvl_prevHalfZone) ? _name + " Zone Entry @ " + f_fmt_price(_lvl) + " (±" + f_fmt_width(lvl_halfZone) + ")" : ""
-    _x + (_x != "" and _z != "" ? " | " : "") + _z
-
-if lvl_alerts and not lvl_far and not na(lvl_prevClose) and lvl_parse_bar != bar_index
-    // Pivot alert — single level, no loop issue
-    if lvl_alert_ip and not na(lvl_ipLevel)
-        string pvt_msg = f_level_events("Pivot", lvl_ipLevel)
-        if str.length(pvt_msg) > 0
-            f_alert_bar(_sym_tag + pvt_msg + " | close " + f_fmt_price(close))
-    
-    // Resistance alerts — collect Cross Up/Down (and Zone Entry) for all levels, fire ONE aggregated alert
-    if lvl_alert_bull and array.size(lvl_bullLevels) > 0
-        string bull_msg = ""
-        for i = 0 to array.size(lvl_bullLevels) - 1
-            string bull_ev = f_level_events("RES" + str.tostring(i + 1), array.get(lvl_bullLevels, i))
-            bull_msg := bull_msg + (str.length(bull_msg) > 0 and str.length(bull_ev) > 0 ? " | " : "") + bull_ev
-        if str.length(bull_msg) > 0
-            f_alert_bar(_sym_tag + bull_msg + " | close " + f_fmt_price(close))
-    
-    // Support alerts — collect Cross Up/Down (and Zone Entry) for all levels, fire ONE aggregated alert
-    if lvl_alert_bear and array.size(lvl_bearLevels) > 0
-        string bear_msg = ""
-        for i = 0 to array.size(lvl_bearLevels) - 1
-            string bear_ev = f_level_events("SUPP" + str.tostring(i + 1), array.get(lvl_bearLevels, i))
-            bear_msg := bear_msg + (str.length(bear_msg) > 0 and str.length(bear_ev) > 0 ? " | " : "") + bear_ev
-        if str.length(bear_msg) > 0
-            f_alert_bar(_sym_tag + bear_msg + " | close " + f_fmt_price(close))
-
-lvl_prevClose := close
+// The daily levels' alerts (PIVOT, RES1.., SUPP1..: one alert per level event) are sent in LEVEL ALERTS.
 
 // The levels notice at the bottom of the chart, where NinjaTrader shows it: why the pasted levels were rejected,
 // or STALE LEVELS when their date is before the chart's trading date (from 17:00 CT the next day's; a later date
@@ -2690,34 +2574,68 @@ if barstate.islast and macro_show_poc and not na(m6_prev_poc)
     label.set_textcolor(lb_m6_poc, f_txt(macro_txt_c, macro_poc_color))
     label.set_size(lb_m6_poc, get_size(macro_text_size))
 
-bool x_up_m6_prev_vah = ta.crossover(close, m6_prev_vah)
-bool x_dn_m6_prev_vah = ta.crossunder(close, m6_prev_vah)
-bool x_up_m6_prev_val = ta.crossover(close, m6_prev_val)
-bool x_dn_m6_prev_val = ta.crossunder(close, m6_prev_val)
-bool z_in_m6_prev_vah = f_zone_in(m6_prev_vah, alert_zone_hw)
-bool z_in_m6_prev_val = f_zone_in(m6_prev_val, alert_zone_hw)
-bool m6_va_on = macro_alert_lvl and macro_show_month and not na(m6_prev_vah)
-bool m6_vah_ok = m6_va_on and not (not na(m6_prev_vah[1]) and m6_prev_vah != m6_prev_vah[1])
-bool m6_val_ok = m6_va_on and not (not na(m6_prev_val[1]) and m6_prev_val != m6_prev_val[1])
-f_level_alerts("pmVAH", m6_prev_vah, m6_vah_ok and x_up_m6_prev_vah, m6_vah_ok and x_dn_m6_prev_vah, m6_vah_ok and z_in_m6_prev_vah, alert_zone_hw)
-f_level_alerts("pmVAL", m6_prev_val, m6_val_ok and x_up_m6_prev_val, m6_val_ok and x_dn_m6_prev_val, m6_val_ok and z_in_m6_prev_val, alert_zone_hw)
-bool x_up_m6_prev_poc = ta.crossover(close, m6_prev_poc)
-bool x_dn_m6_prev_poc = ta.crossunder(close, m6_prev_poc)
-bool z_in_m6_prev_poc = f_zone_in(m6_prev_poc, alert_zone_hw)
-bool m6_poc_ok = macro_alert_lvl and macro_show_poc and not na(m6_prev_poc) and not (not na(m6_prev_poc[1]) and m6_prev_poc != m6_prev_poc[1])
-f_level_alerts("pmPOC", m6_prev_poc, m6_poc_ok and x_up_m6_prev_poc, m6_poc_ok and x_dn_m6_prev_poc, m6_poc_ok and z_in_m6_prev_poc, alert_zone_hw)
-
-bool x_up_m6_prev_high = ta.crossover(close, m6_prev_high)
-bool x_dn_m6_prev_high = ta.crossunder(close, m6_prev_high)
-bool x_up_m6_prev_low = ta.crossover(close, m6_prev_low)
-bool x_dn_m6_prev_low = ta.crossunder(close, m6_prev_low)
-bool z_in_m6_prev_high = f_zone_in(m6_prev_high, alert_zone_hw)
-bool z_in_m6_prev_low = f_zone_in(m6_prev_low, alert_zone_hw)
-bool m6_hl_on = macro_alert_lvl and macro_show_hl and not na(m6_prev_high)
-bool m6_high_ok = m6_hl_on and not (not na(m6_prev_high[1]) and m6_prev_high != m6_prev_high[1])
-bool m6_low_ok = m6_hl_on and not (not na(m6_prev_low[1])  and m6_prev_low  != m6_prev_low[1])
-f_level_alerts("pmHigh", m6_prev_high, m6_high_ok and x_up_m6_prev_high, m6_high_ok and x_dn_m6_prev_high, m6_high_ok and z_in_m6_prev_high, alert_zone_hw)
-f_level_alerts("pmLow", m6_prev_low, m6_low_ok and x_up_m6_prev_low, m6_low_ok and x_dn_m6_prev_low, m6_low_ok and z_in_m6_prev_low, alert_zone_hw)
+// ==========================================
+// --- LEVEL ALERTS (NinjaTrader's LevelAlertTracker, v1.2.4) ---
+// ==========================================
+// Every live update checks each level whose alert is on against the last update (f_al_watch), then sends this update's
+// events in NinjaTrader's order: nPOC touches, Inventory Trap, spike base, 80% Rule, the daily levels (PIVOT, RES1..,
+// SUPP1..), then the structure. Each event alerts once a bar (al_sent), through the storm cap (NinjaTrader EmitAlerts:
+// at most Max Alerts per Window alerts with a bar time inside the rolling window; the first one over the cap sends the
+// warning instead, which rearms once the window has room again).
+if barstate.isrealtime
+    if al_bar != bar_index
+        al_bar := bar_index
+        al_sent := ""
+    if rule80_alert
+        f_al_event("Rule80", "80% Rule Confirmed")
+    string seen = ""
+    if lvl_alerts and not lvl_far
+        seen += f_al_watch("PIVOT", lvl_ipLevel, lvl_alert_ip, false, lvl_halfZone)
+        for [i, p] in lvl_bullLevels
+            seen += f_al_watch("RES" + str.tostring(i + 1), p, lvl_alert_bull, false, lvl_halfZone)
+        for [i, p] in lvl_bearLevels
+            seen += f_al_watch("SUPP" + str.tostring(i + 1), p, lvl_alert_bear, false, lvl_halfZone)
+    seen += f_al_watch("IBH", current_ib_high, ib_alert_on and ib_alert_ibh, false, alert_zone_hw)
+    seen += f_al_watch("IBL", current_ib_low, ib_alert_on and ib_alert_ibl, false, alert_zone_hw)
+    seen += f_al_watch("OVN High", amt_pmHigh, amt_alert_on, false, alert_zone_hw)
+    seen += f_al_watch("OVN Low", amt_pmLow, amt_alert_on, false, alert_zone_hw)
+    seen += f_al_watch("RTH VWAP", vwap_val, vwap_alert_ok, true, alert_zone_hw)
+    seen += f_al_watch("PDH", pd_High, pd_alert_on and pd_showH, false, alert_zone_hw)
+    seen += f_al_watch("PDL", pd_Low, pd_alert_on and pd_showL, false, alert_zone_hw)
+    seen += f_al_watch("pwHigh", pw_High_val, pw_alert_on and pw_showH, false, alert_zone_hw)
+    seen += f_al_watch("pwLow", pw_Low_val, pw_alert_on and pw_showL, false, alert_zone_hw)
+    seen += f_al_watch("Weekly Open", wk_open_price, wk_open_ok, false, alert_zone_hw)
+    seen += f_al_watch("pdPOC", cc_p_poc, cc_alert_on and pdv_show_poc, false, alert_zone_hw)
+    seen += f_al_watch("pdVAH", cc_p_vah, cc_alert_on and pdv_show_vah, false, alert_zone_hw)
+    seen += f_al_watch("pdVAL", cc_p_val, cc_alert_on and pdv_show_val, false, alert_zone_hw)
+    seen += f_al_watch("Developing POC", dev_poc_price, mvp_alert_on and mvp_show_poc, true, alert_zone_hw)
+    seen += f_al_watch("Developing VAH", dev_vah_price, mvp_alert_on and mvp_show_vah, true, alert_zone_hw)
+    seen += f_al_watch("Developing VAL", dev_val_price, mvp_alert_on and mvp_show_val, true, alert_zone_hw)
+    seen += f_al_watch("pmPOC", m6_prev_poc, macro_alert_lvl and macro_show_poc, false, alert_zone_hw)
+    seen += f_al_watch("pmVAH", m6_prev_vah, macro_alert_lvl and macro_show_month, false, alert_zone_hw)
+    seen += f_al_watch("pmVAL", m6_prev_val, macro_alert_lvl and macro_show_month, false, alert_zone_hw)
+    seen += f_al_watch("pmHigh", m6_prev_high, macro_alert_lvl and macro_show_hl, false, alert_zone_hw)
+    seen += f_al_watch("pmLow", m6_prev_low, macro_alert_lvl and macro_show_hl, false, alert_zone_hw)
+    al_seen := seen
+    al_pclose := close
+    for [i, key] in al_keys
+        if not str.contains(al_sent, "|" + key + "|")
+            al_sent += "|" + key + "|"
+            bool admit = true
+            if alertcap_enable
+                array<string> ts = al_stamps == "" ? array.new_string() : str.split(al_stamps, ",")
+                while (array.size(ts) > 0 ? str.tonumber(array.first(ts)) < time - alertcap_window_min * 60000 : false)
+                    array.shift(ts)
+                admit := array.size(ts) < alertcap_max
+                if admit
+                    al_warned := false
+                    array.push(ts, str.tostring(time))
+                else if not al_warned
+                    al_warned := true
+                    alert(f_alert_msg(_sym_tag + "Alert storm cap reached (" + str.tostring(alertcap_max) + "/" + str.tostring(alertcap_window_min) + "m). Further alerts suppressed."), alert.freq_all)
+                al_stamps := array.join(ts, ",")
+            if admit
+                alert(f_alert_msg(_sym_tag + array.get(al_texts, i) + " | close " + f_fmt_price(close)), alert.freq_all)
 
 // ==========================================
 // --- AXIS LABELS FOR CURRENT MONTH LEVELS ---
