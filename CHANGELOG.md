@@ -4,6 +4,60 @@ All notable changes to the Tatanka Trading free indicators. Versions match the T
 
 ## Updates to release v1.0.0
 
+- **November 13, 2026: HTF EMA v1.0.1** (NinjaTrader 8). On a live chart, **Exact** and **Live** now use the EMA through the last closed source bar (the last closed hour by default). v1.0.0 used the forming bar's EMA in realtime: Exact moved with every tick and drew differently after a reload, and Live counted the price twice. Exact now steps once per source bar, at the first chart bar after that bar closes. That includes after a gap in trades and with **Calculate** set to *On bar close*. Live is one EMA step from the last closed bar's EMA at the chart's price. Bars loaded from history are unchanged, except the chart bar still forming when the chart loads, which no longer shows the forming hour. With Tick Replay, past bars now match a normal load. The **Mode** description says what Exact and Live show. Download `Tatanka21EMA_NT8.zip` (or `TatankaAll_NT8.zip`).
+- **November 13, 2026: AMT Toolkit v1.2.4** (TradingView). Use Instrument Hours from the NinjaTrader v1.2.4, the day-type fix from v1.2.3, and NinjaTrader's Level Alert Mode and paste checks.
+  1. New **1. Global Settings → Use Instrument Hours** (on by default). The session fields are written for ES's regular hours (08:30-15:00 CT). On a market whose hours differ they move to its own, by NinjaTrader's rules: GC 07:20-12:30, CL 08:00-13:30, and SI, HG, PL, PA, rates and currencies (micros use their parent's). A time nearer the open moves with the open, one nearer the close moves with the close, and the overnight start stays at 17:00. This moves the IB, the pd lines and value, OVN, the Session profile, the TPO periods, the RTH VWAP, the settle, the RTH open and the day type's range. **ES, NQ, YM and RTY are unchanged.** Use a bar size the market's open and close fall on: 1, 5 or 10 minutes on GC (1 or 5 on SI and PL). Off, every field runs as typed on every market.
+  2. **Show RTH Open** no longer says 8:30. Its line starts at the market's own open.
+  3. **Custom Session Time** (pd lines) reads CT like every other session field.
+  4. The **DAY TYPE** waits for today's IB with any **IB Calc Period** (v1.2.3). Until the IB is complete it uses the overnight range.
+  5. New **18. Alerts → Level Alert Mode**: *Cross* (the default, as before), *Zone Entry* or *Both*. Zone Entry fires when price closes inside a band around a level after closing outside it, for example "IBH Zone Entry @ 6812.25 (±1.00)". Structural lines use **Structure Alert Zone Half-Width** (ticks, 4 by default). The daily levels use their own zone (**Zone Size Mode**). A level gives no Zone Entry on the bar it first appears, such as the IB as it completes, as on NinjaTrader.
+  6. **Pasted levels are checked.** A price with a thousands separator (7,745.25) or levels for another symbol are rejected: nothing is drawn, no alerts fire, and the reason shows at the bottom of the chart. Levels dated before the chart's trading date show **STALE LEVELS**.
+
+  Profiles still build from 1-minute bars; everything else works as in v1.2.2. A TradingView alert keeps the version and settings it was created with: delete and re-create alerts after the update, and after changing Level Alert Mode, the half-width or Use Instrument Hours.
+- **November 13, 2026: TPO Profile v1.1.0** (TradingView). Follows the NinjaTrader TPO Profile v1.1.0.
+  1. Rows are whole row heights, so on GC and CL one price level is one row. Before, rows split, which stacked boxes and skewed the POC and value area.
+  2. A bar belongs to the session by its close time, as NinjaTrader stamps bars: on a 1-minute chart the 08:30-08:31 bar is the first and the 14:59-15:00 bar the last. Letters count from the session open, not from the first bar in the session.
+  3. RTH-only charts and data holes start a new day at each session open, instead of merging days.
+  4. Each day keeps its own row height, from the last closed day's ATR(10), the same on historical and live bars.
+  5. In realtime, saved days are drawn once. Before, they were drawn again on every bar and stacked, so outlines darkened.
+  6. TradingView draws at most 500 boxes. The developing day is drawn first, then the letter days newest first. A day whose boxes don't fit is drawn as an outline (also with Show Polyline Outlines off), and so are the older days. A developing day that needs more than 500 boxes is drawn as an outline instead of losing its top rows.
+  7. NinjaTrader's defaults: Box Transparency 0 (was 75), Show Developing off (was on), Days with Letter Detail 3 (was 2), and its colors (blue to fuchsia, white text, yellow POC, gray outlines, teal value area). Block Size is 5 to 240 minutes, and Row Height whole ticks from 1 to 100.
+  8. New **Extend POC Through Next RTH Session** (off by default).
+  9. New **Session → Use Instrument Hours** (on by default, futures only). Session Time, written for ES's hours in the script's **Timezone**, moves to the market's own: 0830-1500 runs 0720-1230 on GC and 0800-1330 on CL. ES, NQ, YM and RTY don't change.
+  10. With **Filter by Time** off, each trading session of the chart gets one profile, not each calendar day.
+
+  Charts that already have the script keep their saved settings, including the old defaults, until you change or reset them. A chart saved with a fractional Row Height (such as 2.5), more than 100 ticks, or a Block Size over 240 minutes needs that setting entered again.
+- **November 13, 2026: Gap Analysis v1.1.0** (TradingView). Follows the NinjaTrader Gap Analysis v1.1.0.
+  1. A bar is RTH by its close time, as NinjaTrader stamps bars.
+  2. Gaps are now found on RTH-only charts, stocks without extended hours and charts with data holes. Before, a bar outside RTH between sessions was needed.
+  3. Fill tracking keeps the deepest fill and never grows back.
+  4. NinjaTrader's table: the TATANKA / GAP ANALYSIS header, HISTORY "N stored / M in view", a "Waiting for a qualifying RTH gap" row before the first gap, SIZE, percent as 37.5 (not 38), and RTH CLOSE instead of FILL TARGET.
+  5. Labels read "GAP UP  12.25 pts" and "x% FILLED", at the gap's start.
+  6. One alert per event. A gap that opens and fills on one bar sends both alerts.
+  7. Charts that are not minute or second charts, or not standard bars, and RTH times that make no session, show a message instead of gaps.
+  8. The Bull, Bear and Filled colors also color the outline, target line and label. The defaults are NinjaTrader's LimeGreen, IndianRed and SlateGray.
+  9. **Maximum Gaps to Show**: 0 = all (the new default). Otherwise it shows the newest gaps in view.
+  10. New **Gap Settings → Use Instrument Hours** (on by default, futures only). The RTH start and end each move to the market's own hours: GC 07:20-12:30, CL 08:00-13:30 CT. Times that would meet or cross show a message.
+
+  Charts that already have the script keep their saved settings, including the old defaults. Min Gap Size can no longer be negative: a chart saved with a negative value needs it set to 0.
+- **November 13, 2026: If/Then Bias Table** (TradingView). Settings, defaults and table as the NinjaTrader v1.0.0.
+  1. NinjaTrader's defaults: boundary lines on (width 2, Solid, Bias colors), zones 2% at 75 transparency, Position colors red 242,54,69, green 76,175,80 and yellow 255,235,59, line labels on with Price + Text (wrap 50, offset 75, label background on), and the table off.
+  2. The daily ATR is the ATR through the previous session, as NinjaTrader uses, on every chart timeframe. It holds still all day.
+  3. Rows keep empty fields, as NinjaTrader reads them. "U|5000|5050|" is a row with empty text, and double spaces and empty `\n` lines in the text stay.
+  4. Prices show at most two decimals, with a half cent rounded away from zero, in the header, ranges and labels. Prices below 1 keep the leading zero (0.5, not .5).
+  5. Table: the header price cell is gray when no row parses, inactive row text is 192,192,192 at 70%, and the header corner cell uses the table's text size.
+  6. The tooltips say what NinjaTrader's descriptions say.
+
+  Charts that already have the script keep their saved values, because the settings keep their order and options.
+- **November 13, 2026: HTF EMA v1.0.1** (TradingView). As the NinjaTrader v1.0.1.
+  1. **Exact** is the EMA through the last closed source bar. It steps once per source bar, at the first chart bar after that bar closes. It holds still while a source bar forms, and a reload draws what you saw live.
+  2. **Live** is one EMA step from that value at the chart's price. Before, it counted the price twice.
+  3. The EMA is computed as NinjaTrader's is: seeded with the first bar, and shown from the length-th bar.
+  4. **Smooth**'s scaled length rounds as NinjaTrader does. With the default 1H source and length 21 on a 2-hour chart it is now 10 (was 11). A month counts as 30 days.
+  5. The defaults are Mode *Smooth (scaled)* and color Gray, as on NinjaTrader. The Mode tooltip explains each mode.
+  6. On intraday charts, a bar cut short by the session end (ES's last 4H bar of the day, say) counts as closing at the session end, as on NinjaTrader.
+
+  Charts that already have the script keep their saved Mode and color.
 - **November 13, 2026: TPO Profile v1.1.0** (NinjaTrader 8). Each market's own regular hours, as in the AMT Toolkit v1.2.4. **Session Time** is written for ES's regular hours (08:30-15:00 CT), and until now every market used it as typed, so on gold and crude the profile, its POC and value area ran on equity hours. New **Session → Use Instrument Hours** (on by default) moves it to the chart's market: a time nearer the open moves with its open, one nearer the close with its close. The default 0830-1500 runs 0720-1230 on **GC** and 0800-1330 on **CL**. Session Time is in your chart's time zone, and it moves in any zone: on Eastern time 0930-1600 runs 0820-1330 on GC. **ES, NQ, YM and RTY are unchanged.** The chart label shows the session it uses. A Session Time you already typed in the market's own hours moves again: retype it in ES's hours. Off, Session Time runs as typed on every market, as in v1.0.0. Download `TatankaTPO_NT8.zip` (or `TatankaAll_NT8.zip`).
 - **November 13, 2026: Gap Analysis v1.1.0** (NinjaTrader 8). Each market's own regular hours, as in the AMT Toolkit v1.2.4. **RTH start** and **RTH end** are written for ES's regular hours (08:30-15:00 CT), and until now every market used them as typed. New **01. Gap Settings → Use Instrument Hours** (on by default) moves each to the chart's market: on **GC** a gap is the 07:20 open against the prior 12:30 close, on **CL** the 08:00 open against the prior 13:30 close. Times that would meet or cross on a market (110000 and 120000 on CL) show a message on the chart naming it, instead of a session through the night. **ES, NQ, YM and RTY are unchanged.** Off, the times run as typed on every market, as in v1.0.0. Download `TatankaGapAnalysis_NT8.zip`.
 - **November 13, 2026: Session Volume Profile v1.1.0** (NinjaTrader 8). Each market's own regular hours, as in the AMT Toolkit v1.2.4. **Session start** and **Session end** are written for ES's regular hours (08:30-15:00 CT). New **01. Session → Use Instrument Hours** (on by default) moves the window to the chart's market: 08:30-15:00 runs 07:20-12:30 on **GC** and 08:00-13:30 on **CL**. The window is in the **Session time zone**, and it moves in any zone: on *Eastern* 09:30-16:00 runs 08:20-13:30 on GC. Each date's window moves at that date's offset from Central time, so it follows Chicago's daylight saving: on London time 14:30-21:00 runs 13:20-18:30 on GC, and 13:20-21:00 in the weeks London's clocks and Chicago's don't line up (one in the autumn, two or three in the spring). **ES, NQ, YM and RTY are unchanged.** The chart label shows the window it uses. Off, the window runs as typed on every market, as in v1.0.0. Download `TatankaSessionVolumeProfile_NT8.zip`.

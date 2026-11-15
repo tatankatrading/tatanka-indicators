@@ -20,6 +20,10 @@ None of them give buy/sell signals or trade recommendations.
 | **Periodic Volume Profile** (NinjaTrader only) | Daily, weekly, monthly or yearly volume profiles from 1-minute data. Each finished profile's POC, VAH and VAL extend right until price touches them. | `ninjatrader/TatankaPeriodicVolumeProfile.cs` |
 | **Auto Anchored Volume Profile** (NinjaTrader only) | One developing volume profile from a calendar anchor (session, week, month, quarter, year, decade or century) to the latest bar, on intraday or 1 Day charts. | `ninjatrader/TatankaAutoAnchoredVolumeProfile.cs` |
 
+The TradingView sources (Pine Script) are in [`tradingview/`](tradingview/).
+
+Current versions, the same on NinjaTrader and TradingView: AMT Toolkit 1.2.4, TPO Profile 1.1.0, Gap Analysis 1.1.0, HTF EMA (1hr 21 EMA) 1.0.1 and If/Then 1.0.0. NinjaTrader only: Level Lines 1.1.1, Session Volume Profile 1.1.0, Periodic Volume Profile 1.0.1 and Auto Anchored Volume Profile 1.1.0. What changed is in the [changelog](CHANGELOG.md).
+
 Guides:
 
 - [Tatanka AMT Toolkit User Guide (PDF)](docs/Tatanka-AMT-Toolkit-User-Guide.pdf): everything the Toolkit draws, how each piece is calculated and every setting
