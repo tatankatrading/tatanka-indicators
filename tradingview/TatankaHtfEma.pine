@@ -32,7 +32,12 @@ srcState(int len) =>
 // realtime it gives the forming source bar, and e[1] is the EMA through the last closed one. Either way
 // nothing from a source bar still forming is used: no repaint.
 [srcEma, srcEmaPrev, srcClose, srcBar] = request.security(syminfo.tickerid, i_htf, srcState(i_len), lookahead = barmerge.lookahead_off)
-srcClosed = not barstate.isrealtime and srcClose < time_close
+// A chart bar cut short by the session end (ES's 13:00 4H bar ends at 16:00) closes at the session end in
+// NinjaTrader. Should TradingView's time_close give such a bar its full length (17:00), the day's close caps it
+// on intraday charts; where time_close already stops at the session end this changes nothing.
+dayClose   = time_close("D")
+chartClose = timeframe.isintraday and not na(dayClose) ? math.min(time_close, dayClose) : time_close
+srcClosed  = not barstate.isrealtime and srcClose < chartClose
 htfEma    = srcClosed ? srcEma : srcEmaPrev
 // NinjaTrader draws nothing on a chart bar before it has seen a source bar (CurrentBars[1] < 0).
 srcSeen   = not na(srcBar) and (barstate.isrealtime or srcClosed or srcBar > 0)
