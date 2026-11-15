@@ -37,12 +37,12 @@ indicator("Tatanka AMT Toolkit: Auction Market Structure", shorttitle="Tatanka A
 // ============================================================================
 // Logic paths use named constants. Inputs keep their own defaults — change
 // inputs through the UI, change these only when the market's actual session
-// boundaries shift.
+// boundaries shift. Like the session inputs they are ES's hours (CT); on another
+// market Use Instrument Hours moves them to its own (rth_sess_run, full_day_run).
 string SESS_RTH       = "0830-1500"         // RTH / pit session (CST)
-string SESS_IB        = "0830-0930"         // Initial Balance window
 string SESS_FULL_DAY  = "1700-1500:123456"  // Globex-open to RTH-close, Mon-Fri
 string SESS_OVN       = "1700-0830:123456"  // Globex overnight session
-string AMT_VERSION    = "1.2.2"             // Shown in the dashboard header; keep in step with the NinjaTrader port
+string AMT_VERSION    = "1.2.4"             // Shown in the dashboard header; keep in step with the NinjaTrader port
 // ============================================================================
 
 // ==========================================
@@ -201,7 +201,7 @@ lbl_tags     = input.bool(true, "Show Price-Axis Tags", group=g_gen)
 tzguard_enable = input.bool(true, "Warn if Session Times Were Changed", group=g_gen, tooltip="Every session field and hour input in this indicator is CME EXCHANGE TIME (Central) and should be left at its default. Retyping them in your local timezone silently shifts every level. To see times on your own clock, change the CHART timezone in TradingView (the clock at the bottom-right of the chart) - not these fields. This warning prints on the chart if any session field no longer matches its exchange-time default.")
 
 // --- 2. Daily Levels ---
-lvl_text            = input.text_area(title="Paste Levels Here", defval="", confirm=true, group=g_lvl, tooltip="Paste the one-line paste line:\n2026-09-30, 5500, 5510, 5525, 5490, 5475\n(date, pivot, then prices; above the pivot = resistance, below = support)\n\nor the three-line block:\nPivot Level: 5500\nResistance Levels: 5510, 5525, 5540\nSupport Levels: 5490, 5475, 5460\n\nIf both are pasted, the paste line wins. Prices are comma-separated decimals.")
+lvl_text            = input.text_area(title="Paste Levels Here", defval="", confirm=true, group=g_lvl, tooltip="Paste the one-line paste line:\n2026-09-30, 5500, 5510, 5525, 5490, 5475\n(date, pivot, then prices; above the pivot = resistance, below = support)\n\nor the three-line block:\nPivot Level: 5500\nResistance Levels: 5510, 5525, 5540\nSupport Levels: 5490, 5475, 5460\n\nIf both are pasted, the paste line wins. Prices are comma-separated decimals.\n\nRejected (as in NinjaTrader; the reason shows at the bottom of the chart): a price more than 20% from the pivot (a thousands separator splits 7,745.25 into 7 and 745.25: write 7745.25), a Symbol: line for another market, a pivot more than 20% from the chart price. Levels dated before the chart's trading date show STALE LEVELS.")
 lvl_showLine        = input.bool(true, "Show Level Lines", group=g_lvl, tooltip="Draws the level as a line at the exact price.")
 lvl_ip_color        = input.color(title="Pivot Color", defval=color.yellow, group=g_lvl)
 lvl_bull_color      = input.color(title="Resistance Color", defval=color.red, group=g_lvl)
@@ -318,7 +318,7 @@ vwap_style          = input.string("Solid", "Style", options=["Solid", "Dashed",
 vwap_alert          = input.bool(false, "Alert VWAP Cross", group=g_vwap)
 
 // --- 8. Daily & Weekly Open ---
-cc_showOpen         = input.bool(false, "Show RTH Open (8:30)", group=g_opens)
+cc_showOpen         = input.bool(false, "Show RTH Open", group=g_opens, tooltip="A line at the RTH open: the first bar of RTH Session for VA (group 4). 08:30 CT on ES; with Use Instrument Hours, the market's own open (07:20 on GC, 08:00 on CL).")
 cc_c_open           = input.color(color.blue, "RTH Open Color", group=g_opens)
 cc_open_width       = input.int(1, "RTH Open Width", group=g_opens)
 cc_open_style       = input.string("Solid", "RTH Open Style", options=["Solid", "Dashed", "Dotted"], group=g_opens)
@@ -494,6 +494,97 @@ alertcap_enable     = input.bool(true, "Enable Alert Storm Cap", group=g_alerts,
 alertcap_max        = input.int(30, "Max Alerts per Window", minval=5, maxval=200, group=g_alerts)
 alertcap_window_min = input.int(60, "Window (minutes)", minval=5, maxval=1440, group=g_alerts)
 
+// --- Added in v1.2.4 ---
+// Declared after every older input so the inputs above keep the values saved on charts and alerts (TradingView
+// keeps saved values in input order); group= shows each in its own section. The two alert inputs come first,
+// right after the storm cap's, so 18. Alerts stays in one piece.
+lvl_alert_mode   = input.string("Cross", "Level Alert Mode", options=["Cross", "Zone Entry", "Both"], group=g_alerts, tooltip="Choose crosses, entries into a price band around the level, or both. This applies to the enabled level-cross alerts (daily levels, IB, OVN, VWAP, prior day, week and month, Weekly Open, Developing POC/VAH/VAL). Touch, inventory and 80% Rule alerts keep their own behavior. A TradingView alert keeps the settings it was created with: re-create it after changing this.")
+alert_zone_ticks = input.int(4, "Structure Alert Zone Half-Width (ticks)", minval=1, maxval=1000, group=g_alerts, tooltip="Half-width of the band around each structural level for Zone Entry alerts, in the instrument's ticks. The daily levels use their own zone (Zone Size Mode in group 2).")
+inst_hours       = input.bool(true, "Use Instrument Hours", group=g_gen, tooltip="Session fields are written for ES's regular hours (08:30-15:00 CT). On another market they move to its own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close, the overnight start stays at 17:00. ES, NQ, YM and RTY are unchanged. Use a bar size the market's open and close fall on: 1, 5 or 10 minutes on GC (1 or 5 on SI and PL); on a 15- or 30-minute GC chart the IB and the RTH open start at 07:30. Leave the session fields at their defaults: one typed in the market's own hours would move again. Off: every field as typed on every market.")
+
+// ============================================================================
+// EACH MARKET'S OWN HOURS (Use Instrument Hours, v1.2.4)
+// ============================================================================
+// The session fields are written for ES's regular hours (08:30-15:00 CT). With Use Instrument Hours on, a
+// market whose regular hours differ runs them moved to its own, by NinjaTrader's InstrumentHours rules: a time
+// nearer the open moves with the open, one nearer the close with the close, the overnight (before 07:00, from
+// 16:00) stays, and a window keeps its order. The inputs stay as typed (the session-time warning checks them);
+// the logic reads the *_run copies below. Times are minutes of the CT day.
+//
+// Each root's regular hours (CT), micros with their parent's; a root not listed has ES's and nothing moves.
+f_ih_hours(string r) =>
+    string _h = r == "CL" or r == "MCL" or r == "QM" or r == "NG" or r == "RB" or r == "HO" ? "0800-1330" :
+     r == "GC" or r == "MGC" ? "0720-1230" :
+     r == "SI" or r == "SIL" ? "0725-1225" :
+     r == "HG" or r == "MHG" ? "0710-1200" :
+     r == "PL" ? "0720-1205" :
+     r == "PA" ? "0730-1200" :
+     r == "ZT" or r == "ZF" or r == "ZN" or r == "TN" or r == "ZB" or r == "UB" or r == "SR3" ? "0720-1400" :
+     r == "6E" or r == "M6E" or r == "6B" or r == "6J" or r == "6A" or r == "6C" or r == "6S" or r == "6N" or r == "6M" ? "0720-1400" :
+     "0830-1500"
+    _h
+// "HHmm" at position i of s, in minutes (na if it doesn't read).
+f_ih_min(string s, int i) => int(str.tonumber(str.substring(s, i, i + 2))) * 60 + int(str.tonumber(str.substring(s, i + 2, i + 4)))
+f_ih_mod(int m) => (m % 1440 + 1440) % 1440
+// A time written for ES's hours at the same place in open o - close c (CL: the IB's 08:30-09:30 is 08:00-09:00).
+f_ih_move(int m, int o, int c) => m < 420 or m >= 960 ? m : m + (math.abs(m - 510) <= math.abs(m - 900) ? o - 510 : c - 900)
+// One end of the window a-b moved as a whole: each end on its own, unless that changes the window's order (two
+// ends either side of 11:45 would meet or cross: 11:00-12:00 is 10:30-10:30 on CL); then both move as its
+// middle does, keeping its length (CL 10:30-11:30, GC 09:50-10:50).
+f_ih_end(int a, int b, int o, int c, bool first) =>
+    int _x = f_ih_move(a, o, c)
+    int _y = f_ih_move(b, o, c)
+    int _mid = (a + math.floor(f_ih_mod(b - a) / 2)) % 1440
+    int _d = f_ih_move(_mid, o, c) - _mid
+    bool _each = a == b or ((a < b) == (_x < _y) and _x != _y)
+    first ? (_each ? _x : f_ih_mod(a + _d)) : (_each ? _y : f_ih_mod(b + _d))
+f_ih_hhmm(int m) => (m < 600 ? "0" : "") + str.tostring(math.floor(m / 60)) + (m % 60 < 10 ? "0" : "") + str.tostring(m % 60)
+
+string ih_hours = f_ih_hours(str.upper(syminfo.root))
+int    ih_open  = f_ih_min(ih_hours, 0)
+int    ih_close = f_ih_min(ih_hours, 5)
+bool   ih_move  = inst_hours and (ih_open != 510 or ih_close != 900)
+
+// A "HHmm-HHmm" session (optionally ":days") as this market runs it; anything else as it is.
+f_ih_session(string v) =>
+    int _c = nz(str.pos(v, ":"), -1)
+    string _r = _c < 0 ? v : str.substring(v, 0, _c)
+    string _w = str.length(_r) == 9 ? _r : "0000x0000"
+    int _a = f_ih_min(_w, 0)
+    int _b = f_ih_min(_w, 5)
+    bool _ok = ih_move and str.substring(_w, 4, 5) == "-" and not na(_a) and not na(_b)
+    _ok ? f_ih_hhmm(f_ih_end(_a, _b, ih_open, ih_close, true)) + "-" + f_ih_hhmm(f_ih_end(_a, _b, ih_open, ih_close, false)) + (_c < 0 ? "" : str.substring(v, _c)) : v
+// A session's length in hours ("0830-1500": 6.5; one through midnight counts on), na if it doesn't read.
+f_ih_hours_long(string v) =>
+    string _w = str.length(v) >= 9 ? v : "0000x0000"
+    int _len = f_ih_mod(f_ih_min(_w, 5) - f_ih_min(_w, 0))
+    str.substring(_w, 4, 5) == "-" and _len > 0 ? _len / 60.0 : na
+
+string rth_sess_run   = f_ih_session(SESS_RTH)        // the regular hours: the settle, the RTH open, the day type's range
+string full_day_run   = f_ih_session(SESS_FULL_DAY)   // the 17:00 open to the close: the 80% Rule fill
+string pd_sess_run    = f_ih_session(pd_sess_time)
+string va_sess_run    = f_ih_session(cc_sess_def)
+string ovn_sess_run   = f_ih_session(amt_sess)
+string ovn_del_run    = f_ih_session(amt_del_sess)
+string ib_sess_run    = f_ih_session(ib_session)
+string ib_stop_run    = f_ih_session(ib_stop_time)
+string ib_alert_run   = f_ih_session(ib_alert_time)
+string mvp_sess_run   = f_ih_session(mvp_sess_time)
+string mvp_alert_run  = f_ih_session(mvp_alert_time)
+string tpo_sess_run   = f_ih_session(sp_rth_session)
+string spike_sess_run = f_ih_session(spikeTimeRange)
+string tbl_sess_run   = f_ih_session(tbl_session)
+string track_sess_run = f_ih_session(pb_track_session)
+// The RTH VWAP window as one, the end of the overnight count on its own.
+int vwap_start_run = ih_move ? f_ih_end(vwap_start_h * 60 + vwap_start_m, vwap_end_h * 60 + vwap_end_m, ih_open, ih_close, true) : vwap_start_h * 60 + vwap_start_m
+int vwap_end_run   = ih_move ? f_ih_end(vwap_start_h * 60 + vwap_start_m, vwap_end_h * 60 + vwap_end_m, ih_open, ih_close, false) : vwap_end_h * 60 + vwap_end_m
+int inv_end_run    = ih_move ? f_ih_move(inv_end_h * 60 + inv_end_m, ih_open, ih_close) : inv_end_h * 60 + inv_end_m
+// A Session Duration that was the Session profile's own length is the moved one's.
+float mvp_dur_run  = ih_move and mvp_sess_dur == f_ih_hours_long(mvp_sess_time) ? nz(f_ih_hours_long(mvp_sess_run), mvp_sess_dur) : mvp_sess_dur
+// The minutes the TPO Session's start moved (GC's 0830-1500: -70; a 1200-1500 one, nearer the close: -150).
+// Its TPO periods move by them, so they fall in it as on ES: GC's run 07:20-07:50, 07:50-08:20...
+int tpo_shift      = ih_move ? nz(f_ih_mod(f_ih_min(tpo_sess_run, 0) - f_ih_min(sp_rth_session, 0) + 720) - 720) : 0
+
 // --- Effective Tick: auto-detect by instrument root, or use manual ---
 f_auto_tick() =>
     string r = syminfo.root
@@ -600,6 +691,36 @@ f_alert_bar(string msg) =>
 f_alert_close(string msg) =>
     if f_alertcap_admit()
         alert(msg, alert.freq_once_per_bar_close)
+
+// --- Level Alert Mode (18. Alerts, v1.2.4) ---
+// Each level-cross alert fires on crosses, on entries into a band around the level (Zone Entry), or both, as
+// NinjaTrader's LevelAlertTracker. Structural lines use a band of Structure Alert Zone Half-Width ticks; the
+// daily levels their own zone (lvl_halfZone). Touch, inventory and 80% Rule alerts keep their own behavior.
+bool  alert_on_cross = lvl_alert_mode != "Zone Entry"
+bool  alert_on_zone  = lvl_alert_mode != "Cross"
+float alert_zone_hw  = alert_zone_ticks * syminfo.mintick
+
+// The close is inside the level's band and the bar before's close wasn't inside the band then. A level that was
+// na on the bar before has nothing to enter from and doesn't fire, as NinjaTrader's LevelAlertTracker needs the
+// last bar's observation: the IB on the bar it completes, the Developing POC/VAH/VAL on the first live bar.
+// Called on every bar (as ta.cross* is) so its history stays whole.
+f_zone_in(float _lvl, float _hw) => not na(_lvl) and not na(_lvl[1]) and math.abs(close - _lvl) <= _hw and not (math.abs(close[1] - _lvl[1]) <= _hw[1])
+
+// A band's half-width at the instrument's decimals (at most 4), not snapped to a tick: an ATR zone's ±1.117
+// reads ±1.12, not ±1.00 (NinjaTrader's MathEx.Width).
+string _mintick_str = str.tostring(syminfo.mintick)
+int    mintick_dec  = math.min(4, na(str.pos(_mintick_str, ".")) ? 0 : str.length(_mintick_str) - str.pos(_mintick_str, ".") - 1)
+string width_fmt    = mintick_dec == 0 ? "0" : "0." + str.substring("0000", 0, mintick_dec)
+f_fmt_width(float _w) => str.tostring(_w, width_fmt)
+
+// One structural level's alerts: _up/_dn (crosses) and _zone (Zone Entry) already hold the level's own switches.
+f_level_alerts(string _name, float _lvl, bool _up, bool _dn, bool _zone, float _hw) =>
+    if alert_on_cross and _up
+        f_alert_bar(_sym_tag + _name + " Cross Up @ " + f_fmt_price(_lvl) + " | close " + f_fmt_price(close))
+    if alert_on_cross and _dn
+        f_alert_bar(_sym_tag + _name + " Cross Down @ " + f_fmt_price(_lvl) + " | close " + f_fmt_price(close))
+    if alert_on_zone and _zone
+        f_alert_bar(_sym_tag + _name + " Zone Entry @ " + f_fmt_price(_lvl) + " (±" + f_fmt_width(_hw) + ") | close " + f_fmt_price(close))
 
 // ==========================================
 // --- GLOBAL PROFILE CALCULATION (GRAND UNIFICATION) ---
@@ -715,12 +836,14 @@ var line ib_l_h = na, var line ib_l_l = na, var line ib_l_m = na
 var label ib_lb_h = na, var label ib_lb_l = na, var label ib_lb_m = na
 var float current_ib_high = na, var float current_ib_low = na
 var int ib_offset = 0
+var int ib_start_t = na   // when the IB in current_ib_* began: the day type reads it only once it is today's (v1.2.3)
 
-ib_ins = ib_inSession(ib_session)
-ib_alert_active = ib_inSession(ib_alert_time)
+ib_ins = ib_inSession(ib_sess_run)
+ib_alert_active = ib_inSession(ib_alert_run)
 
 if ib_ins and not ib_ins[1]
     current_ib_high := na, current_ib_low := na
+    ib_start_t := time
 
 if ib_ins
     ib_offset += 1
@@ -754,7 +877,7 @@ if ib_ins[1] and not ib_ins
 
     ib_offset := 0
 
-ib_can_ext = ib_limit_ext ? not na(time(timeframe.period, ib_stop_time, u_tz)) : true
+ib_can_ext = ib_limit_ext ? not na(time(timeframe.period, ib_stop_run, u_tz)) : true
 if ib_enable and (not ib_ins) and (not ib_ins[1]) and ib_can_ext
     line.set_x2(ib_l_h, bar_index), line.set_x2(ib_l_l, bar_index)
     if ib_show_mid
@@ -768,21 +891,15 @@ bool ib_h_rollover = not na(current_ib_high) and not na(current_ib_high[1]) and 
 bool ib_l_rollover = not na(current_ib_low) and not na(current_ib_low[1]) and current_ib_low != current_ib_low[1]
 // Cross checks run on every bar (not inside the alert conditions) so ta.cross* keeps its history.
 bool x_up_current_ib_high = ta.crossover(close, current_ib_high)
-bool ib_h_up = ib_enable and ib_alert_ibh and not ib_ins and ib_alert_active and not na(current_ib_high) and not ib_h_rollover and x_up_current_ib_high
 bool x_dn_current_ib_high = ta.crossunder(close, current_ib_high)
-bool ib_h_dn = ib_enable and ib_alert_ibh and not ib_ins and ib_alert_active and not na(current_ib_high) and not ib_h_rollover and x_dn_current_ib_high
 bool x_up_current_ib_low = ta.crossover(close, current_ib_low)
-bool ib_l_up = ib_enable and ib_alert_ibl and not ib_ins and ib_alert_active and not na(current_ib_low) and not ib_l_rollover and x_up_current_ib_low
 bool x_dn_current_ib_low = ta.crossunder(close, current_ib_low)
-bool ib_l_dn = ib_enable and ib_alert_ibl and not ib_ins and ib_alert_active and not na(current_ib_low) and not ib_l_rollover and x_dn_current_ib_low
-if ib_h_up
-    f_alert_bar(_sym_tag + "IBH Cross Up @ " + f_fmt_price(current_ib_high) + " | close " + f_fmt_price(close))
-if ib_h_dn
-    f_alert_bar(_sym_tag + "IBH Cross Down @ " + f_fmt_price(current_ib_high) + " | close " + f_fmt_price(close))
-if ib_l_up
-    f_alert_bar(_sym_tag + "IBL Cross Up @ " + f_fmt_price(current_ib_low) + " | close " + f_fmt_price(close))
-if ib_l_dn
-    f_alert_bar(_sym_tag + "IBL Cross Down @ " + f_fmt_price(current_ib_low) + " | close " + f_fmt_price(close))
+bool z_in_current_ib_high = f_zone_in(current_ib_high, alert_zone_hw)
+bool z_in_current_ib_low = f_zone_in(current_ib_low, alert_zone_hw)
+bool ib_h_ok = ib_enable and ib_alert_ibh and not ib_ins and ib_alert_active and not na(current_ib_high) and not ib_h_rollover
+bool ib_l_ok = ib_enable and ib_alert_ibl and not ib_ins and ib_alert_active and not na(current_ib_low) and not ib_l_rollover
+f_level_alerts("IBH", current_ib_high, ib_h_ok and x_up_current_ib_high, ib_h_ok and x_dn_current_ib_high, ib_h_ok and z_in_current_ib_high, alert_zone_hw)
+f_level_alerts("IBL", current_ib_low, ib_l_ok and x_up_current_ib_low, ib_l_ok and x_dn_current_ib_low, ib_l_ok and z_in_current_ib_low, alert_zone_hw)
 
 // ==========================================
 // --- MODULE 2: AMT STRUCTURE LOGIC ---
@@ -792,7 +909,7 @@ amt_step = amt_tick
 
 // 1. OVN High/Low
 var float amt_pmHigh = na, var float amt_pmLow = na
-amt_t_val = time(timeframe.period, amt_sess, u_tz)
+amt_t_val = time(timeframe.period, ovn_sess_run, u_tz)
 amt_inSess = not na(amt_t_val)
 amt_newSess = amt_inSess and not amt_inSess[1]
 
@@ -813,7 +930,7 @@ if amt_enable and amt_sessEnd
         lb_amtHigh := label.new(bar_index+amt_offset, amt_pmHigh, "OVN High: "+f_fmt_price(amt_pmHigh), style=label.style_label_left, textcolor=amt_c_txt_hi, color=color(na), size=get_size(amt_lb_size_in))
         lb_amtLow := label.new(bar_index+amt_offset, amt_pmLow, "OVN Low: "+f_fmt_price(amt_pmLow), style=label.style_label_left, textcolor=amt_c_txt_lo, color=color(na), size=get_size(amt_lb_size_in))
 
-amt_del_t = time(timeframe.period, amt_del_sess + ":123456", u_tz)
+amt_del_t = time(timeframe.period, ovn_del_run + ":123456", u_tz)
 amt_is_del = not na(amt_del_t)
 if amt_enable and not amt_inSess and not amt_is_del and not na(l_amtHigh)
     line.set_x2(l_amtHigh, bar_index+amt_offset), line.set_x2(l_amtLow, bar_index+amt_offset)
@@ -826,23 +943,19 @@ bool x_up_amt_pmHigh = ta.crossover(close, amt_pmHigh)
 bool x_dn_amt_pmHigh = ta.crossunder(close, amt_pmHigh)
 bool x_up_amt_pmLow = ta.crossover(close, amt_pmLow)
 bool x_dn_amt_pmLow = ta.crossunder(close, amt_pmLow)
-if amt_alert_ovn and amt_enable and not amt_inSess and not na(amt_pmHigh) and not na(l_amtHigh)
-    bool amt_h_rollover = not na(amt_pmHigh[1]) and amt_pmHigh != amt_pmHigh[1]
-    bool amt_l_rollover = not na(amt_pmLow[1])  and amt_pmLow  != amt_pmLow[1]
-    if not amt_h_rollover and x_up_amt_pmHigh
-        f_alert_bar(_sym_tag + "OVN High Cross Up @ " + f_fmt_price(amt_pmHigh) + " | close " + f_fmt_price(close))
-    if not amt_h_rollover and x_dn_amt_pmHigh
-        f_alert_bar(_sym_tag + "OVN High Cross Down @ " + f_fmt_price(amt_pmHigh) + " | close " + f_fmt_price(close))
-    if not amt_l_rollover and x_up_amt_pmLow
-        f_alert_bar(_sym_tag + "OVN Low Cross Up @ " + f_fmt_price(amt_pmLow) + " | close " + f_fmt_price(close))
-    if not amt_l_rollover and x_dn_amt_pmLow
-        f_alert_bar(_sym_tag + "OVN Low Cross Down @ " + f_fmt_price(amt_pmLow) + " | close " + f_fmt_price(close))
+bool z_in_amt_pmHigh = f_zone_in(amt_pmHigh, alert_zone_hw)
+bool z_in_amt_pmLow = f_zone_in(amt_pmLow, alert_zone_hw)
+bool amt_alert_on = amt_alert_ovn and amt_enable and not amt_inSess and not na(amt_pmHigh) and not na(l_amtHigh)
+bool amt_h_ok = amt_alert_on and not (not na(amt_pmHigh[1]) and amt_pmHigh != amt_pmHigh[1])
+bool amt_l_ok = amt_alert_on and not (not na(amt_pmLow[1])  and amt_pmLow  != amt_pmLow[1])
+f_level_alerts("OVN High", amt_pmHigh, amt_h_ok and x_up_amt_pmHigh, amt_h_ok and x_dn_amt_pmHigh, amt_h_ok and z_in_amt_pmHigh, alert_zone_hw)
+f_level_alerts("OVN Low", amt_pmLow, amt_l_ok and x_up_amt_pmLow, amt_l_ok and x_dn_amt_pmLow, amt_l_ok and z_in_amt_pmLow, alert_zone_hw)
 
 // 2. RTH VWAP
 vwap_h_val = hour(time, u_tz), vwap_m_val = minute(time, u_tz)
 vwap_min = (vwap_h_val * 60) + vwap_m_val
-vwap_start_calc = (vwap_start_h * 60) + vwap_start_m
-vwap_end_calc = (vwap_end_h * 60) + vwap_end_m
+vwap_start_calc = vwap_start_run
+vwap_end_calc = vwap_end_run
 vwap_in_rth = (vwap_min >= vwap_start_calc) and (vwap_min < vwap_end_calc)
 
 var float v_sumSrc = 0.0, var float v_sumVol = 0.0
@@ -858,12 +971,9 @@ plot(vwap_val, "ES RTH VWAP", color=vwap_in_rth ? color.new(vwap_col, 50) : na, 
 
 bool x_up_vwap_val = ta.crossover(close, vwap_val)
 bool x_dn_vwap_val = ta.crossunder(close, vwap_val)
-if vwap_alert and vwap_in_rth and not na(vwap_val)
-    bool vwap_rollover = not vwap_in_rth[1]
-    if not vwap_rollover and x_up_vwap_val
-        f_alert_bar(_sym_tag + "RTH VWAP Cross Up @ " + f_fmt_price(vwap_val) + " | close " + f_fmt_price(close))
-    if not vwap_rollover and x_dn_vwap_val
-        f_alert_bar(_sym_tag + "RTH VWAP Cross Down @ " + f_fmt_price(vwap_val) + " | close " + f_fmt_price(close))
+bool z_in_vwap_val = f_zone_in(vwap_val, alert_zone_hw)
+bool vwap_alert_ok = vwap_alert and vwap_in_rth and not na(vwap_val) and vwap_in_rth[1]
+f_level_alerts("RTH VWAP", vwap_val, vwap_alert_ok and x_up_vwap_val, vwap_alert_ok and x_dn_vwap_val, vwap_alert_ok and z_in_vwap_val, alert_zone_hw)
 
 // 3. Prev Day Levels
 [d_high, d_low] = request.security(chart_sym, 'D', [high[1], low[1]], lookahead=barmerge.lookahead_on)
@@ -875,7 +985,7 @@ var float rth_h_curr = na, var float rth_l_curr = na
 var float rth_h_prev = na, var float rth_l_prev = na
 var float rth_open_curr = na, var float rth_open_prev = na
 
-bool in_sess = not na(time(timeframe.period, pd_sess_time))
+bool in_sess = not na(time(timeframe.period, pd_sess_run, u_tz))
 bool pd_new_day = is_new_bar("D")
 
 // The pd session just closed (or a new trade date began on an RTH-only chart): pdHigh, pdLow and
@@ -898,7 +1008,7 @@ if in_sess
 pd_High = pd_use_rth ? (na(rth_h_prev) ? d_high : rth_h_prev) : d_high
 pd_Low  = pd_use_rth ? (na(rth_l_prev) ? d_low  : rth_l_prev) : d_low
 
-bool pd_in_full_day = not na(time(timeframe.period, SESS_FULL_DAY, u_tz))
+bool pd_in_full_day = not na(time(timeframe.period, full_day_run, u_tz))
 
 var line l_pdH = na, var line l_pdL = na
 var label lb_pdH = na, var label lb_pdL = na
@@ -964,34 +1074,26 @@ bool x_up_pd_High = ta.crossover(close, pd_High)
 bool x_dn_pd_High = ta.crossunder(close, pd_High)
 bool x_up_pd_Low = ta.crossover(close, pd_Low)
 bool x_dn_pd_Low = ta.crossunder(close, pd_Low)
+bool z_in_pd_High = f_zone_in(pd_High, alert_zone_hw)
+bool z_in_pd_Low = f_zone_in(pd_Low, alert_zone_hw)
 // Alerts only for lines that are drawn (v1.2.2): a section or line switched off doesn't alert.
-if pd_alert_hl and pd_enable and not na(pd_High)
-    bool pd_h_rollover = not na(pd_High[1]) and pd_High != pd_High[1]
-    bool pd_l_rollover = not na(pd_Low[1])  and pd_Low  != pd_Low[1]
-    if pd_showH and not pd_h_rollover and x_up_pd_High
-        f_alert_bar(_sym_tag + "PDH Cross Up @ " + f_fmt_price(pd_High) + " | close " + f_fmt_price(close))
-    if pd_showH and not pd_h_rollover and x_dn_pd_High
-        f_alert_bar(_sym_tag + "PDH Cross Down @ " + f_fmt_price(pd_High) + " | close " + f_fmt_price(close))
-    if pd_showL and not pd_l_rollover and x_up_pd_Low
-        f_alert_bar(_sym_tag + "PDL Cross Up @ " + f_fmt_price(pd_Low) + " | close " + f_fmt_price(close))
-    if pd_showL and not pd_l_rollover and x_dn_pd_Low
-        f_alert_bar(_sym_tag + "PDL Cross Down @ " + f_fmt_price(pd_Low) + " | close " + f_fmt_price(close))
+bool pd_alert_on = pd_alert_hl and pd_enable and not na(pd_High)
+bool pd_h_ok = pd_alert_on and pd_showH and not (not na(pd_High[1]) and pd_High != pd_High[1])
+bool pd_l_ok = pd_alert_on and pd_showL and not (not na(pd_Low[1])  and pd_Low  != pd_Low[1])
+f_level_alerts("PDH", pd_High, pd_h_ok and x_up_pd_High, pd_h_ok and x_dn_pd_High, pd_h_ok and z_in_pd_High, alert_zone_hw)
+f_level_alerts("PDL", pd_Low, pd_l_ok and x_up_pd_Low, pd_l_ok and x_dn_pd_Low, pd_l_ok and z_in_pd_Low, alert_zone_hw)
 
 bool x_up_pw_High_val = ta.crossover(close, pw_High_val)
 bool x_dn_pw_High_val = ta.crossunder(close, pw_High_val)
 bool x_up_pw_Low_val = ta.crossover(close, pw_Low_val)
 bool x_dn_pw_Low_val = ta.crossunder(close, pw_Low_val)
-if pw_alert_hl and pw_enable and not na(pw_High_val)
-    bool pw_h_rollover = not na(pw_High_val[1]) and pw_High_val != pw_High_val[1]
-    bool pw_l_rollover = not na(pw_Low_val[1])  and pw_Low_val  != pw_Low_val[1]
-    if pw_showH and not pw_h_rollover and x_up_pw_High_val
-        f_alert_bar(_sym_tag + "pwHigh Cross Up @ " + f_fmt_price(pw_High_val) + " | close " + f_fmt_price(close))
-    if pw_showH and not pw_h_rollover and x_dn_pw_High_val
-        f_alert_bar(_sym_tag + "pwHigh Cross Down @ " + f_fmt_price(pw_High_val) + " | close " + f_fmt_price(close))
-    if pw_showL and not pw_l_rollover and x_up_pw_Low_val
-        f_alert_bar(_sym_tag + "pwLow Cross Up @ " + f_fmt_price(pw_Low_val) + " | close " + f_fmt_price(close))
-    if pw_showL and not pw_l_rollover and x_dn_pw_Low_val
-        f_alert_bar(_sym_tag + "pwLow Cross Down @ " + f_fmt_price(pw_Low_val) + " | close " + f_fmt_price(close))
+bool z_in_pw_High_val = f_zone_in(pw_High_val, alert_zone_hw)
+bool z_in_pw_Low_val = f_zone_in(pw_Low_val, alert_zone_hw)
+bool pw_alert_on = pw_alert_hl and pw_enable and not na(pw_High_val)
+bool pw_h_ok = pw_alert_on and pw_showH and not (not na(pw_High_val[1]) and pw_High_val != pw_High_val[1])
+bool pw_l_ok = pw_alert_on and pw_showL and not (not na(pw_Low_val[1])  and pw_Low_val  != pw_Low_val[1])
+f_level_alerts("pwHigh", pw_High_val, pw_h_ok and x_up_pw_High_val, pw_h_ok and x_dn_pw_High_val, pw_h_ok and z_in_pw_High_val, alert_zone_hw)
+f_level_alerts("pwLow", pw_Low_val, pw_l_ok and x_up_pw_Low_val, pw_l_ok and x_dn_pw_Low_val, pw_l_ok and z_in_pw_Low_val, alert_zone_hw)
 
 // 4. CC VAH/VAL/POC (DAILY) - USES SHARED LTF DATA
 
@@ -1003,7 +1105,7 @@ var float cc_ref_vah = na, var float cc_ref_val = na
 bool cc_rolled_now = false
 
 // RTH Open capture (always runs, not gated behind cc_enable — table needs this)
-cc_rth_time = time(timeframe.period, cc_sess_def, u_tz)
+cc_rth_time = time(timeframe.period, va_sess_run, u_tz)
 cc_is_rth_start = not na(cc_rth_time) and na(cc_rth_time[1])
 
 if cc_enable
@@ -1023,7 +1125,7 @@ if is_new_bar("D")
     cc_dOpen := na
 if cc_is_rth_start
     cc_dOpen := open
-plot(cc_showOpen ? cc_dOpen : na, 'RTH Open (8:30 CST)', color=cc_c_open, linewidth=cc_open_width, style=plot.style_linebr, linestyle=cc_open_style == "Dashed" ? plot.linestyle_dashed : cc_open_style == "Dotted" ? plot.linestyle_dotted : plot.linestyle_solid)
+plot(cc_showOpen ? cc_dOpen : na, 'RTH Open', color=cc_c_open, linewidth=cc_open_width, style=plot.style_linebr, linestyle=cc_open_style == "Dashed" ? plot.linestyle_dashed : cc_open_style == "Dotted" ? plot.linestyle_dotted : plot.linestyle_solid)
 var label cc_dOpenLabel = na
 if barstate.islast
     label.delete(cc_dOpenLabel)
@@ -1040,12 +1142,9 @@ plot(wk_showOpen and not na(wk_open_price) ? wk_open_price : na, 'Weekly Open', 
 
 bool x_up_wk_open_price = ta.crossover(close, wk_open_price)
 bool x_dn_wk_open_price = ta.crossunder(close, wk_open_price)
-if wk_alert_open and wk_showOpen and not na(wk_open_price)
-    bool wk_open_rollover = not na(wk_open_price[1]) and wk_open_price != wk_open_price[1]
-    if not wk_open_rollover and x_up_wk_open_price
-        f_alert_bar(_sym_tag + "Weekly Open Cross Up @ " + f_fmt_price(wk_open_price) + " | close " + f_fmt_price(close))
-    if not wk_open_rollover and x_dn_wk_open_price
-        f_alert_bar(_sym_tag + "Weekly Open Cross Down @ " + f_fmt_price(wk_open_price) + " | close " + f_fmt_price(close))
+bool z_in_wk_open_price = f_zone_in(wk_open_price, alert_zone_hw)
+bool wk_open_ok = wk_alert_open and wk_showOpen and not na(wk_open_price) and not (not na(wk_open_price[1]) and wk_open_price != wk_open_price[1])
+f_level_alerts("Weekly Open", wk_open_price, wk_open_ok and x_up_wk_open_price, wk_open_ok and x_dn_wk_open_price, wk_open_ok and z_in_wk_open_price, alert_zone_hw)
 var label wk_openLabel = na
 if barstate.islast
     label.delete(wk_openLabel)
@@ -1080,7 +1179,7 @@ if cc_is_active and in_sess
 if not in_sess and in_sess[1] and not rule_80_confirmed
     va_entry_ts := na
 
-cc_t_full_sess = time(timeframe.period, SESS_FULL_DAY, u_tz)
+cc_t_full_sess = time(timeframe.period, full_day_run, u_tz)
 cc_is_full = not na(cc_t_full_sess)
 cc_show_vah = (cc_enable and cc_is_full) ? cc_ref_vah : na
 cc_show_val = (cc_enable and cc_is_full) ? cc_ref_val : na
@@ -1128,22 +1227,16 @@ bool x_up_cc_p_val = ta.crossover(close, cc_p_val)
 bool x_dn_cc_p_val = ta.crossunder(close, cc_p_val)
 bool x_up_cc_p_poc = ta.crossover(close, cc_p_poc)
 bool x_dn_cc_p_poc = ta.crossunder(close, cc_p_poc)
-if cc_alert_va and cc_enable and not na(cc_p_vah)
-    bool cc_vah_rollover = not na(cc_p_vah[1]) and cc_p_vah != cc_p_vah[1]
-    bool cc_val_rollover = not na(cc_p_val[1]) and cc_p_val != cc_p_val[1]
-    bool cc_poc_rollover = not na(cc_p_poc[1]) and cc_p_poc != cc_p_poc[1]
-    if pdv_show_vah and not cc_vah_rollover and x_up_cc_p_vah
-        f_alert_bar(_sym_tag + "pdVAH Cross Up @ " + f_fmt_price(cc_p_vah) + " | close " + f_fmt_price(close))
-    if pdv_show_vah and not cc_vah_rollover and x_dn_cc_p_vah
-        f_alert_bar(_sym_tag + "pdVAH Cross Down @ " + f_fmt_price(cc_p_vah) + " | close " + f_fmt_price(close))
-    if pdv_show_val and not cc_val_rollover and x_up_cc_p_val
-        f_alert_bar(_sym_tag + "pdVAL Cross Up @ " + f_fmt_price(cc_p_val) + " | close " + f_fmt_price(close))
-    if pdv_show_val and not cc_val_rollover and x_dn_cc_p_val
-        f_alert_bar(_sym_tag + "pdVAL Cross Down @ " + f_fmt_price(cc_p_val) + " | close " + f_fmt_price(close))
-    if pdv_show_poc and not cc_poc_rollover and x_up_cc_p_poc
-        f_alert_bar(_sym_tag + "pdPOC Cross Up @ " + f_fmt_price(cc_p_poc) + " | close " + f_fmt_price(close))
-    if pdv_show_poc and not cc_poc_rollover and x_dn_cc_p_poc
-        f_alert_bar(_sym_tag + "pdPOC Cross Down @ " + f_fmt_price(cc_p_poc) + " | close " + f_fmt_price(close))
+bool z_in_cc_p_vah = f_zone_in(cc_p_vah, alert_zone_hw)
+bool z_in_cc_p_val = f_zone_in(cc_p_val, alert_zone_hw)
+bool z_in_cc_p_poc = f_zone_in(cc_p_poc, alert_zone_hw)
+bool cc_alert_on = cc_alert_va and cc_enable and not na(cc_p_vah)
+bool cc_vah_ok = cc_alert_on and pdv_show_vah and not (not na(cc_p_vah[1]) and cc_p_vah != cc_p_vah[1])
+bool cc_val_ok = cc_alert_on and pdv_show_val and not (not na(cc_p_val[1]) and cc_p_val != cc_p_val[1])
+bool cc_poc_ok = cc_alert_on and pdv_show_poc and not (not na(cc_p_poc[1]) and cc_p_poc != cc_p_poc[1])
+f_level_alerts("pdVAH", cc_p_vah, cc_vah_ok and x_up_cc_p_vah, cc_vah_ok and x_dn_cc_p_vah, cc_vah_ok and z_in_cc_p_vah, alert_zone_hw)
+f_level_alerts("pdVAL", cc_p_val, cc_val_ok and x_up_cc_p_val, cc_val_ok and x_dn_cc_p_val, cc_val_ok and z_in_cc_p_val, alert_zone_hw)
+f_level_alerts("pdPOC", cc_p_poc, cc_poc_ok and x_up_cc_p_poc, cc_poc_ok and x_dn_cc_p_poc, cc_poc_ok and z_in_cc_p_poc, alert_zone_hw)
 
 // 5. Naked POCs (daily, weekly, monthly), built bin for bin like the NinjaTrader port, from the
 // roll-selected bars (see ROLL SOURCE).
@@ -1230,7 +1323,7 @@ f_npoc("M", npoc_m_show, npoc_w_m, "Monthly", npoc_c_m)
 // 6. Inventory Trap — Settlement capture via RTH session-end detection
 // Captures close of the last RTH bar (settlement price). No request.security needed.
 string inv_spike_tf = "1"
-bool inv_in_rth = not na(time(timeframe.period, SESS_RTH, u_tz))
+bool inv_in_rth = not na(time(timeframe.period, rth_sess_run, u_tz))
 bool inv_rth_ended = not inv_in_rth and inv_in_rth[1]
 
 var float inv_fixedSettle = na
@@ -1246,7 +1339,8 @@ if inv_rth_ended
     inv_trapResolved := false
 
 inv_cstHour = hour(time, u_tz), inv_cstMinute = minute(time, u_tz)
-inv_isGlobex = (inv_cstHour >= inv_start_h or inv_cstHour < inv_end_h) or (inv_cstHour == inv_end_h and inv_cstMinute < inv_end_m)
+int _curMin = inv_cstHour * 60 + inv_cstMinute
+inv_isGlobex = _curMin >= inv_start_h * 60 or _curMin < inv_end_run
 var int inv_barsAbove = 0, var int inv_barsBelow = 0, var int inv_totalBars = 0
 
 // Reset the counters, the trap latch and the trap alert when the overnight count starts (first bar of
@@ -1297,11 +1391,10 @@ if inv_shouldShow and not na(inv_settleIdx)
 else
     line.delete(inv_trapLine), label.delete(inv_trapLabel)
 
-// Inventory Trap alert — fires on first bar at-or-after target time (inv_end_h:inv_end_m),
+// Inventory Trap alert — fires on first bar at-or-after target time (inv_end_h:inv_end_m, moved by Use Instrument Hours),
 // once per RTH session. Gated on inv_trapLatched so it matches the line/label: if price
 // has already touched the settlement line (trap resolved → label shows SETTLE), no alert.
-int _targetMin = inv_end_h * 60 + inv_end_m
-int _curMin    = inv_cstHour * 60 + inv_cstMinute
+int _targetMin = inv_end_run
 if inv_alert and inv_enable and inv_trapLatched and not inv_alertFired and _curMin >= _targetMin and _curMin < _targetMin + 30
     f_alert_bar(_sym_tag + "Inventory Trap Active @ " + f_fmt_price(inv_fixedSettle) + " | close " + f_fmt_price(close))
     inv_alertFired := true
@@ -1317,7 +1410,7 @@ f_get_spike_close(_spike_session) =>
 
 // lookahead_off: the 1-minute close is latched (var) inside the request, so the chart bar
 // that ends the window reads the same value on history and in realtime (no repaint).
-[spike_1m_close, spike_1m_end] = request.security(syminfo.tickerid, inv_spike_tf, f_get_spike_close(spikeTimeRange), lookahead=barmerge.lookahead_off)
+[spike_1m_close, spike_1m_end] = request.security(syminfo.tickerid, inv_spike_tf, f_get_spike_close(spike_sess_run), lookahead=barmerge.lookahead_off)
 
 var line activeSpikeLine = na
 var label activeSpikeLabel = na
@@ -1329,14 +1422,14 @@ var float d_low_pre = na
 var float d_high_frozen = na
 var float d_low_frozen = na
 
-bool inRTH = not na(time(timeframe.period, "0830-1500", u_tz))
+bool inRTH = not na(time(timeframe.period, rth_sess_run, u_tz))
 bool rthOpen = inRTH and not inRTH[1]
 
 if rthOpen
     d_high_pre := high
     d_low_pre := low
     
-bool inSpikeWindow = not na(time(timeframe.period, spikeTimeRange, u_tz))
+bool inSpikeWindow = not na(time(timeframe.period, spike_sess_run, u_tz))
 bool isSpikeStart = inSpikeWindow and not inSpikeWindow[1]
 bool isSpikeEnd = not inSpikeWindow and inSpikeWindow[1]
 
@@ -1422,7 +1515,7 @@ sp_get_exact_count(float target_price, float[] keys) =>
             total += sp_period_hits.get(p)
     total
 
-bool sp_session_active = sp_is_in_session(sp_rth_session)
+bool sp_session_active = sp_is_in_session(tpo_sess_run)
 bool sp_new_session = sp_session_active and not sp_session_active[1]
 bool sp_session_ended = not sp_session_active and sp_session_active[1]
 
@@ -1440,7 +1533,9 @@ if sp_new_session or na(sp_block_cur)
     sp_block_cur := sp_block_size
 
 int sp_tpo_time_now = time(str.tostring(sp_tpo_minutes))
-bool sp_is_new_period = sp_tpo_time_now != sp_tpo_time_now[1]
+// On a market's own hours the periods move as its TPO Session did (tpo_shift, NinjaTrader's TpoShift, v1.2.4).
+int sp_tpo_pid = math.floor(f_ih_mod(_curMin - tpo_shift) / sp_tpo_minutes)
+bool sp_is_new_period = tpo_shift == 0 ? sp_tpo_time_now != sp_tpo_time_now[1] : sp_tpo_pid != sp_tpo_pid[1]
 
 if sp_is_new_period and sp_session_active
     sp_current_period_idx += 1
@@ -1600,8 +1695,8 @@ var int mvp_start_bar_idx = 0
 int current_anchor = 0
 
 if mvp_tf_mode == "Session"
-    bool in_sess_now = not na(time(timeframe.period, mvp_sess_time, u_tz))
-    bool in_sess_prev = not na(time(timeframe.period, mvp_sess_time, u_tz)[1])
+    bool in_sess_now = not na(time(timeframe.period, mvp_sess_run, u_tz))
+    bool in_sess_prev = not na(time(timeframe.period, mvp_sess_run, u_tz)[1])
     if in_sess_now and not in_sess_prev
         current_anchor := time
     else
@@ -1679,7 +1774,7 @@ if should_clear or na(mvp_step_cur)
 
 bool mvp_in_session_window = true
 if mvp_tf_mode == "Session"
-    mvp_in_session_window := not na(time(timeframe.period, mvp_sess_time, u_tz))
+    mvp_in_session_window := not na(time(timeframe.period, mvp_sess_run, u_tz))
 
 // ==========================================
 // --- PROFILE ACCUMULATION & DRAWING ---
@@ -2008,7 +2103,7 @@ if barstate.islast
         
         float duration = na
         if mvp_tf_mode == "Session"
-            duration := mvp_sess_dur * 3600000 
+            duration := mvp_dur_run * 3600000
         else if mvp_tf_mode == "Weekly"
             duration := 7.0 * 86400000 
         else if mvp_tf_mode == "Monthly"
@@ -2045,33 +2140,23 @@ if barstate.islast
             if _dev_lbl
                 mvp_lb_val := label.new(_mvp_end_x, cval, "Developing VAL: " + f_fmt_price(cval), style=label.style_label_left, color=color(na), textcolor=f_txt(mvp_txt_c, mvp_c_levels), size=get_size(mvp_lb_size))
 
-mvp_in_time = not na(time(timeframe.period, mvp_alert_time, u_tz))
+mvp_in_time = not na(time(timeframe.period, mvp_alert_run, u_tz))
 bool x_up_dev_poc_price = ta.crossover(close, dev_poc_price)
-bool mvp_xu_poc = not na(dev_poc_price) and x_up_dev_poc_price and mvp_in_time
 bool x_dn_dev_poc_price = ta.crossunder(close, dev_poc_price)
-bool mvp_xd_poc = not na(dev_poc_price) and x_dn_dev_poc_price and mvp_in_time
 bool x_up_dev_vah_price = ta.crossover(close, dev_vah_price)
-bool mvp_xu_vah = not na(dev_vah_price) and x_up_dev_vah_price and mvp_in_time
 bool x_dn_dev_vah_price = ta.crossunder(close, dev_vah_price)
-bool mvp_xd_vah = not na(dev_vah_price) and x_dn_dev_vah_price and mvp_in_time
 bool x_up_dev_val_price = ta.crossover(close, dev_val_price)
-bool mvp_xu_val = not na(dev_val_price) and x_up_dev_val_price and mvp_in_time
 bool x_dn_dev_val_price = ta.crossunder(close, dev_val_price)
-bool mvp_xd_val = not na(dev_val_price) and x_dn_dev_val_price and mvp_in_time
-
-if mvp_use_cur_alerts and mvp_master
-    if mvp_xu_poc and mvp_show_poc
-        f_alert_bar(_sym_tag + "Developing POC Cross Up @ " + f_fmt_price(dev_poc_price) + " | close " + f_fmt_price(close))
-    if mvp_xd_poc and mvp_show_poc
-        f_alert_bar(_sym_tag + "Developing POC Cross Down @ " + f_fmt_price(dev_poc_price) + " | close " + f_fmt_price(close))
-    if mvp_xu_vah and mvp_show_vah
-        f_alert_bar(_sym_tag + "Developing VAH Cross Up @ " + f_fmt_price(dev_vah_price) + " | close " + f_fmt_price(close))
-    if mvp_xd_vah and mvp_show_vah
-        f_alert_bar(_sym_tag + "Developing VAH Cross Down @ " + f_fmt_price(dev_vah_price) + " | close " + f_fmt_price(close))
-    if mvp_xu_val and mvp_show_val
-        f_alert_bar(_sym_tag + "Developing VAL Cross Up @ " + f_fmt_price(dev_val_price) + " | close " + f_fmt_price(close))
-    if mvp_xd_val and mvp_show_val
-        f_alert_bar(_sym_tag + "Developing VAL Cross Down @ " + f_fmt_price(dev_val_price) + " | close " + f_fmt_price(close))
+bool z_in_dev_poc_price = f_zone_in(dev_poc_price, alert_zone_hw)
+bool z_in_dev_vah_price = f_zone_in(dev_vah_price, alert_zone_hw)
+bool z_in_dev_val_price = f_zone_in(dev_val_price, alert_zone_hw)
+bool mvp_alert_on = mvp_use_cur_alerts and mvp_master and mvp_in_time
+bool dev_poc_ok = mvp_alert_on and mvp_show_poc and not na(dev_poc_price)
+bool dev_vah_ok = mvp_alert_on and mvp_show_vah and not na(dev_vah_price)
+bool dev_val_ok = mvp_alert_on and mvp_show_val and not na(dev_val_price)
+f_level_alerts("Developing POC", dev_poc_price, dev_poc_ok and x_up_dev_poc_price, dev_poc_ok and x_dn_dev_poc_price, dev_poc_ok and z_in_dev_poc_price, alert_zone_hw)
+f_level_alerts("Developing VAH", dev_vah_price, dev_vah_ok and x_up_dev_vah_price, dev_vah_ok and x_dn_dev_vah_price, dev_vah_ok and z_in_dev_vah_price, alert_zone_hw)
+f_level_alerts("Developing VAL", dev_val_price, dev_val_ok and x_up_dev_val_price, dev_val_ok and x_dn_dev_val_price, dev_val_ok and z_in_dev_val_price, alert_zone_hw)
 
 // ==========================================
 // --- MODULE 5: DAILY LEVELS LOGIC ---
@@ -2161,16 +2246,20 @@ if lvl_color_flip
             else if isFlipped and close > lvl + lvl_flip_buffer
                 array.set(lvl_bearFlipped, i, false)
 
+// Another symbol's levels: a pivot more than 20% from the chart price rejects them (NinjaTrader's
+// LevelFileSource.Validate, v1.2.4). Against each bar's close, so the last bar's decides what is drawn and alerted.
+bool lvl_far = not na(lvl_ipLevel) and close > 0 and math.abs(lvl_ipLevel / close - 1) > 0.2
+
 draw_daily_levels() =>
     lvl_delete_all_objects()
     
     // Centers text in the bottom half of the zone, or exactly on the line if zones are disabled
     float lvl_labelYOffset = lvl_showZones ? -(lvl_halfZone / 2.0) : 0.0
     
-    if not na(lvl_ipLevel)
+    if not na(lvl_ipLevel) and not lvl_far
         lvl_draw_level(lvl_ipLevel, lvl_ip_color, 'PIVOT: ' + f_fmt_price(lvl_ipLevel), lvl_labelYOffset)
     
-    if array.size(lvl_bullLevels) > 0
+    if array.size(lvl_bullLevels) > 0 and not lvl_far
         for i = 0 to array.size(lvl_bullLevels) - 1
             level = array.get(lvl_bullLevels, i)
             bool isFlipped = lvl_color_flip and array.get(lvl_bullFlipped, i)
@@ -2178,7 +2267,7 @@ draw_daily_levels() =>
             string drawText = isFlipped ? 'FLIPPED RES' + str.tostring(i + 1) + ': ' + f_fmt_price(level) : 'RES' + str.tostring(i + 1) + ': ' + f_fmt_price(level)
             lvl_draw_level(level, drawColor, drawText, lvl_labelYOffset)
     
-    if array.size(lvl_bearLevels) > 0
+    if array.size(lvl_bearLevels) > 0 and not lvl_far
         for i = 0 to array.size(lvl_bearLevels) - 1
             level = array.get(lvl_bearLevels, i)
             bool isFlipped = lvl_color_flip and array.get(lvl_bearFlipped, i)
@@ -2193,29 +2282,51 @@ draw_daily_levels() =>
             label lbl = array.get(lvl_labelsList, i)
             label.set_x(lbl, new_x_position)
 
+// Paste checks (NinjaTrader's LevelsDocument and LevelFileSource, v1.2.4).
+// "2026-11-13" -> 20261113, and back.
+f_lvl_ymd(string _d) => int(str.tonumber(str.replace_all(_d, "-", "")))
+f_lvl_ymd_str(int _d) => str.tostring(math.floor(_d / 10000)) + "-" + (math.floor(_d / 100) % 100 < 10 ? "0" : "") + str.tostring(math.floor(_d / 100) % 100) + "-" + (_d % 100 < 10 ? "0" : "") + str.tostring(_d % 100)
+// Micro contracts read their parent's levels (MathEx.LevelsRoot).
+f_lvl_root(string _r) => _r == "MES" ? "ES" : _r == "MNQ" ? "NQ" : _r == "MCL" ? "CL" : _r == "MGC" ? "GC" : _r
+// The price in _a farthest from the pivot _p (na when _a is empty).
+f_lvl_farthest(float[] _a, float _p) => array.size(_a) == 0 ? na : math.abs(array.max(_a) - _p) >= math.abs(array.min(_a) - _p) ? array.max(_a) : array.min(_a)
+
 var string lvl_prevLevelsText = ""
 var int lvl_parse_bar = -1
+var string lvl_error = ""   // why the pasted levels were rejected ("" when they loaded)
+var int lvl_date = na       // their date (yyyymmdd), from the paste line or a Date: line, for STALE LEVELS
 if lvl_text != lvl_prevLevelsText
     lvl_ipLevel := na
     array.clear(lvl_bullLevels)
     array.clear(lvl_bearLevels)
     array.clear(lvl_bullFlipped)
     array.clear(lvl_bearFlipped)
+    lvl_error := ""
+    lvl_date := na
     
     if str.length(str.trim(lvl_text)) > 0
         // One-line paste line: "YYYY-MM-DD, pivot, prices...".
         // When present it wins over the labeled block, so pasting a whole message
         // (title + labeled block + paste line) can't load the levels twice.
         bool hasPaste = str.match(lvl_text, "\\d{4}-\\d{2}-\\d{2}\\s*,\\s*\\d") != ""
+        string lvl_symbol = ""
+        int lvl_hdr_date = na
         lines = str.split(lvl_text, '\n')
         if array.size(lines) > 0
             for i = 0 to array.size(lines) - 1
                 // Backticks come from copying a chat code block.
                 currentLine = str.trim(str.replace_all(array.get(lines, i), "`", ""))
+                // "Symbol: ES" and "Date: 2026-11-13" (or "Trading Date:") lines, as NinjaTrader reads them.
+                string upLine = str.upper(currentLine)
+                string symLine = str.match(upLine, "^SYMBOL\\s*:\\s*[A-Z0-9]+$")
+                lvl_symbol := symLine != "" ? str.trim(str.substring(symLine, str.pos(symLine, ":") + 1)) : lvl_symbol
+                string dateLine = str.match(upLine, "^(TRADING )?DATE\\s*:\\s*\\d{4}-\\d{2}-\\d{2}$")
+                lvl_hdr_date := dateLine != "" ? f_lvl_ymd(str.substring(dateLine, str.length(dateLine) - 10)) : lvl_hdr_date
                 
                 if hasPaste
                     if str.match(currentLine, "^\\d{4}-\\d{2}-\\d{2}\\s*,") != ""
                         // parts[0] = date, parts[1] = pivot; above the pivot = resistance, below = support
+                        lvl_date := f_lvl_ymd(str.substring(currentLine, 0, 10))
                         pasteParts = str.split(currentLine, ',')
                         float pastePivot = str.tonumber(str.trim(array.get(pasteParts, 1)))
                         lvl_ipLevel := pastePivot
@@ -2231,6 +2342,8 @@ if lvl_text != lvl_prevLevelsText
                 else if str.contains(currentLine, 'Pivot Level:')
                     ipLevelText = str.replace(currentLine, 'Pivot Level:', '')
                     lvl_ipLevel := str.tonumber(str.trim(ipLevelText))
+                    // "Pivot Level: 7,745.25" read as no pivot, and its resistance and support as twice as many prices
+                    lvl_error := lvl_error == "" and str.contains(ipLevelText, ",") ? "Pivot requires one price without thousands separators." : lvl_error
                 else if str.contains(currentLine, 'Resistance Levels:')
                     bullLevelsText = str.replace(currentLine, 'Resistance Levels:', '')
                     bullLevelsArray = str.split(bullLevelsText, ',')
@@ -2254,6 +2367,24 @@ if lvl_text != lvl_prevLevelsText
         if hasPaste
             array.sort(lvl_bullLevels, order.ascending)
             array.sort(lvl_bearLevels, order.descending)
+        lvl_date := hasPaste ? lvl_date : lvl_hdr_date
+        // A thousands separator splits one price into two ("7,745.25": 7 and 745.25), so a price more than 20%
+        // from the pivot rejects the paste.
+        float far_bull = f_lvl_farthest(lvl_bullLevels, lvl_ipLevel)
+        float far_bear = f_lvl_farthest(lvl_bearLevels, lvl_ipLevel)
+        float far_p = na(far_bull) ? far_bear : na(far_bear) ? far_bull : math.abs(far_bull - lvl_ipLevel) >= math.abs(far_bear - lvl_ipLevel) ? far_bull : far_bear
+        lvl_error := lvl_error == "" and not na(far_p) and math.abs(far_p - lvl_ipLevel) > math.abs(lvl_ipLevel) * 0.2 ? (hasPaste ? "A paste-line price is more than 20% from the pivot. Write prices without thousands separators." : "Price " + str.tostring(far_p) + " is more than 20% from the pivot. Write prices without thousands separators.") : lvl_error
+        // Another symbol's levels by their Symbol: line (a micro reads its parent's).
+        string chart_root = f_lvl_root(str.upper(syminfo.root))
+        lvl_error := lvl_error == "" and lvl_symbol != "" and f_lvl_root(lvl_symbol) != chart_root ? "Levels are for " + lvl_symbol + "; this chart reads " + chart_root + " levels." : lvl_error
+        // Rejected: no daily levels at all.
+        if lvl_error != ""
+            lvl_ipLevel := na
+            array.clear(lvl_bullLevels)
+            array.clear(lvl_bearLevels)
+            array.clear(lvl_bullFlipped)
+            array.clear(lvl_bearFlipped)
+            lvl_date := na
     
     lvl_prevLevelsText := lvl_text
     lvl_parse_bar := bar_index
@@ -2266,43 +2397,52 @@ if barstate.islast and (bar_index != lvl_last_drawn_bar or lvl_text != lvl_last_
     lvl_last_drawn_text := lvl_text
 
 // --- DAILY LEVEL ALERTS (aggregated loop alerts, paste-bar guard) ---
-if lvl_alerts and not na(lvl_prevClose) and lvl_parse_bar != bar_index
+// The zone the last bar's close was measured against (Zone Entry, v1.2.4).
+float lvl_prevHalfZone = lvl_halfZone[1]
+// One daily level's alert text this bar as Level Alert Mode sets it ("" for none): Cross Up/Down from the last
+// bar's close, and/or Zone Entry into its zone from outside the last bar's.
+f_level_events(string _name, float _lvl) =>
+    string _x = not alert_on_cross ? "" : lvl_prevClose <= _lvl and close > _lvl ? _name + " Cross Up @ " + f_fmt_price(_lvl) : lvl_prevClose >= _lvl and close < _lvl ? _name + " Cross Down @ " + f_fmt_price(_lvl) : ""
+    string _z = alert_on_zone and math.abs(close - _lvl) <= lvl_halfZone and not (math.abs(lvl_prevClose - _lvl) <= lvl_prevHalfZone) ? _name + " Zone Entry @ " + f_fmt_price(_lvl) + " (±" + f_fmt_width(lvl_halfZone) + ")" : ""
+    _x + (_x != "" and _z != "" ? " | " : "") + _z
+
+if lvl_alerts and not lvl_far and not na(lvl_prevClose) and lvl_parse_bar != bar_index
     // Pivot alert — single level, no loop issue
     if lvl_alert_ip and not na(lvl_ipLevel)
-        bool pvt_up = lvl_prevClose <= lvl_ipLevel and close > lvl_ipLevel
-        bool pvt_dn = lvl_prevClose >= lvl_ipLevel and close < lvl_ipLevel
-        if pvt_up
-            f_alert_bar(_sym_tag + "Pivot Cross Up @ " + f_fmt_price(lvl_ipLevel) + " | close " + f_fmt_price(close))
-        if pvt_dn
-            f_alert_bar(_sym_tag + "Pivot Cross Down @ " + f_fmt_price(lvl_ipLevel) + " | close " + f_fmt_price(close))
+        string pvt_msg = f_level_events("Pivot", lvl_ipLevel)
+        if str.length(pvt_msg) > 0
+            f_alert_bar(_sym_tag + pvt_msg + " | close " + f_fmt_price(close))
     
-    // Resistance alerts — collect Cross Up/Down for all levels, fire ONE aggregated alert
+    // Resistance alerts — collect Cross Up/Down (and Zone Entry) for all levels, fire ONE aggregated alert
     if lvl_alert_bull and array.size(lvl_bullLevels) > 0
         string bull_msg = ""
         for i = 0 to array.size(lvl_bullLevels) - 1
-            level = array.get(lvl_bullLevels, i)
-            levelName = "RES" + str.tostring(i + 1)
-            if lvl_prevClose <= level and close > level
-                bull_msg := bull_msg + (str.length(bull_msg) > 0 ? " | " : "") + levelName + " Cross Up @ " + f_fmt_price(level)
-            else if lvl_prevClose >= level and close < level
-                bull_msg := bull_msg + (str.length(bull_msg) > 0 ? " | " : "") + levelName + " Cross Down @ " + f_fmt_price(level)
+            string bull_ev = f_level_events("RES" + str.tostring(i + 1), array.get(lvl_bullLevels, i))
+            bull_msg := bull_msg + (str.length(bull_msg) > 0 and str.length(bull_ev) > 0 ? " | " : "") + bull_ev
         if str.length(bull_msg) > 0
             f_alert_bar(_sym_tag + bull_msg + " | close " + f_fmt_price(close))
     
-    // Support alerts — collect Cross Up/Down for all levels, fire ONE aggregated alert
+    // Support alerts — collect Cross Up/Down (and Zone Entry) for all levels, fire ONE aggregated alert
     if lvl_alert_bear and array.size(lvl_bearLevels) > 0
         string bear_msg = ""
         for i = 0 to array.size(lvl_bearLevels) - 1
-            level = array.get(lvl_bearLevels, i)
-            levelName = "SUPP" + str.tostring(i + 1)
-            if lvl_prevClose <= level and close > level
-                bear_msg := bear_msg + (str.length(bear_msg) > 0 ? " | " : "") + levelName + " Cross Up @ " + f_fmt_price(level)
-            else if lvl_prevClose >= level and close < level
-                bear_msg := bear_msg + (str.length(bear_msg) > 0 ? " | " : "") + levelName + " Cross Down @ " + f_fmt_price(level)
+            string bear_ev = f_level_events("SUPP" + str.tostring(i + 1), array.get(lvl_bearLevels, i))
+            bear_msg := bear_msg + (str.length(bear_msg) > 0 and str.length(bear_ev) > 0 ? " | " : "") + bear_ev
         if str.length(bear_msg) > 0
             f_alert_bar(_sym_tag + bear_msg + " | close " + f_fmt_price(close))
 
 lvl_prevClose := close
+
+// The levels notice at the bottom of the chart, where NinjaTrader shows it: why the pasted levels were rejected,
+// or STALE LEVELS when their date is before the chart's trading date (from 17:00 CT the next day's; a later date
+// is normal: the 4:45 PM publish carries the next trading date).
+var table lvl_notice = table.new(position.bottom_center, 1, 1)
+if barstate.islast
+    int lvl_td_t = hour(time, u_tz) >= 17 ? timestamp(u_tz, year(time, u_tz), month(time, u_tz), dayofmonth(time, u_tz) + 1, 12, 0) : time
+    int lvl_td = year(lvl_td_t, u_tz) * 10000 + month(lvl_td_t, u_tz) * 100 + dayofmonth(lvl_td_t, u_tz)
+    string lvl_why = lvl_error != "" ? lvl_error : lvl_far ? "Pivot " + str.tostring(lvl_ipLevel) + " is more than 20% from the chart price " + str.tostring(close) + "; these look like another symbol's levels." : ""
+    string lvl_msg = lvl_why != "" ? "Pasted levels rejected; no daily levels loaded. " + lvl_why : not na(lvl_date) and lvl_date < lvl_td ? "STALE LEVELS: levels date " + f_lvl_ymd_str(lvl_date) + "; chart trading date " + f_lvl_ymd_str(lvl_td) + "." : ""
+    table.cell(lvl_notice, 0, 0, lvl_msg, text_color=#ffc66b, text_size=size.normal, text_halign=text.align_left, bgcolor=lvl_msg == "" ? color(na) : color.new(color.black, 20))
 
 // ==========================================
 // --- MODULE 6: PREVIOUS MONTH VAH/VAL ---
@@ -2474,41 +2614,30 @@ bool x_up_m6_prev_vah = ta.crossover(close, m6_prev_vah)
 bool x_dn_m6_prev_vah = ta.crossunder(close, m6_prev_vah)
 bool x_up_m6_prev_val = ta.crossover(close, m6_prev_val)
 bool x_dn_m6_prev_val = ta.crossunder(close, m6_prev_val)
-if macro_alert_lvl and macro_show_month and not na(m6_prev_vah)
-    bool m6_vah_rollover = not na(m6_prev_vah[1]) and m6_prev_vah != m6_prev_vah[1]
-    bool m6_val_rollover = not na(m6_prev_val[1]) and m6_prev_val != m6_prev_val[1]
-    if not m6_vah_rollover and x_up_m6_prev_vah
-        f_alert_bar(_sym_tag + "pmVAH Cross Up @ " + f_fmt_price(m6_prev_vah) + " | close " + f_fmt_price(close))
-    if not m6_vah_rollover and x_dn_m6_prev_vah
-        f_alert_bar(_sym_tag + "pmVAH Cross Down @ " + f_fmt_price(m6_prev_vah) + " | close " + f_fmt_price(close))
-    if not m6_val_rollover and x_up_m6_prev_val
-        f_alert_bar(_sym_tag + "pmVAL Cross Up @ " + f_fmt_price(m6_prev_val) + " | close " + f_fmt_price(close))
-    if not m6_val_rollover and x_dn_m6_prev_val
-        f_alert_bar(_sym_tag + "pmVAL Cross Down @ " + f_fmt_price(m6_prev_val) + " | close " + f_fmt_price(close))
+bool z_in_m6_prev_vah = f_zone_in(m6_prev_vah, alert_zone_hw)
+bool z_in_m6_prev_val = f_zone_in(m6_prev_val, alert_zone_hw)
+bool m6_va_on = macro_alert_lvl and macro_show_month and not na(m6_prev_vah)
+bool m6_vah_ok = m6_va_on and not (not na(m6_prev_vah[1]) and m6_prev_vah != m6_prev_vah[1])
+bool m6_val_ok = m6_va_on and not (not na(m6_prev_val[1]) and m6_prev_val != m6_prev_val[1])
+f_level_alerts("pmVAH", m6_prev_vah, m6_vah_ok and x_up_m6_prev_vah, m6_vah_ok and x_dn_m6_prev_vah, m6_vah_ok and z_in_m6_prev_vah, alert_zone_hw)
+f_level_alerts("pmVAL", m6_prev_val, m6_val_ok and x_up_m6_prev_val, m6_val_ok and x_dn_m6_prev_val, m6_val_ok and z_in_m6_prev_val, alert_zone_hw)
 bool x_up_m6_prev_poc = ta.crossover(close, m6_prev_poc)
 bool x_dn_m6_prev_poc = ta.crossunder(close, m6_prev_poc)
-if macro_alert_lvl and macro_show_poc and not na(m6_prev_poc)
-    bool m6_poc_rollover = not na(m6_prev_poc[1]) and m6_prev_poc != m6_prev_poc[1]
-    if not m6_poc_rollover and x_up_m6_prev_poc
-        f_alert_bar(_sym_tag + "pmPOC Cross Up @ " + f_fmt_price(m6_prev_poc) + " | close " + f_fmt_price(close))
-    if not m6_poc_rollover and x_dn_m6_prev_poc
-        f_alert_bar(_sym_tag + "pmPOC Cross Down @ " + f_fmt_price(m6_prev_poc) + " | close " + f_fmt_price(close))
+bool z_in_m6_prev_poc = f_zone_in(m6_prev_poc, alert_zone_hw)
+bool m6_poc_ok = macro_alert_lvl and macro_show_poc and not na(m6_prev_poc) and not (not na(m6_prev_poc[1]) and m6_prev_poc != m6_prev_poc[1])
+f_level_alerts("pmPOC", m6_prev_poc, m6_poc_ok and x_up_m6_prev_poc, m6_poc_ok and x_dn_m6_prev_poc, m6_poc_ok and z_in_m6_prev_poc, alert_zone_hw)
 
 bool x_up_m6_prev_high = ta.crossover(close, m6_prev_high)
 bool x_dn_m6_prev_high = ta.crossunder(close, m6_prev_high)
 bool x_up_m6_prev_low = ta.crossover(close, m6_prev_low)
 bool x_dn_m6_prev_low = ta.crossunder(close, m6_prev_low)
-if macro_alert_lvl and macro_show_hl and not na(m6_prev_high)
-    bool m6_high_rollover = not na(m6_prev_high[1]) and m6_prev_high != m6_prev_high[1]
-    bool m6_low_rollover  = not na(m6_prev_low[1])  and m6_prev_low  != m6_prev_low[1]
-    if not m6_high_rollover and x_up_m6_prev_high
-        f_alert_bar(_sym_tag + "pmHigh Cross Up @ " + f_fmt_price(m6_prev_high) + " | close " + f_fmt_price(close))
-    if not m6_high_rollover and x_dn_m6_prev_high
-        f_alert_bar(_sym_tag + "pmHigh Cross Down @ " + f_fmt_price(m6_prev_high) + " | close " + f_fmt_price(close))
-    if not m6_low_rollover and x_up_m6_prev_low
-        f_alert_bar(_sym_tag + "pmLow Cross Up @ " + f_fmt_price(m6_prev_low) + " | close " + f_fmt_price(close))
-    if not m6_low_rollover and x_dn_m6_prev_low
-        f_alert_bar(_sym_tag + "pmLow Cross Down @ " + f_fmt_price(m6_prev_low) + " | close " + f_fmt_price(close))
+bool z_in_m6_prev_high = f_zone_in(m6_prev_high, alert_zone_hw)
+bool z_in_m6_prev_low = f_zone_in(m6_prev_low, alert_zone_hw)
+bool m6_hl_on = macro_alert_lvl and macro_show_hl and not na(m6_prev_high)
+bool m6_high_ok = m6_hl_on and not (not na(m6_prev_high[1]) and m6_prev_high != m6_prev_high[1])
+bool m6_low_ok = m6_hl_on and not (not na(m6_prev_low[1])  and m6_prev_low  != m6_prev_low[1])
+f_level_alerts("pmHigh", m6_prev_high, m6_high_ok and x_up_m6_prev_high, m6_high_ok and x_dn_m6_prev_high, m6_high_ok and z_in_m6_prev_high, alert_zone_hw)
+f_level_alerts("pmLow", m6_prev_low, m6_low_ok and x_up_m6_prev_low, m6_low_ok and x_dn_m6_prev_low, m6_low_ok and z_in_m6_prev_low, alert_zone_hw)
 
 // ==========================================
 // --- AXIS LABELS FOR CURRENT MONTH LEVELS ---
@@ -2552,16 +2681,13 @@ pb_daily_atr = lvl_current_atr   // f_dev_atr(pb_atr_len), shared with the level
 float pb_day_vwap = ta.vwap(hlc3, timeframe.change("D"))
 float pb_atr = not na(pb_daily_atr) and pb_daily_atr > 0 ? pb_daily_atr : 1.0
 
-bool pb_in_session = not na(time(timeframe.period, pb_track_session, u_tz))
+bool pb_in_session = not na(time(timeframe.period, track_sess_run, u_tz))
 bool pb_sess_start = pb_in_session and not pb_in_session[1]
-
-bool pb_first_hour = not na(time(timeframe.period, SESS_IB, u_tz))
-bool pb_past_first_hour = pb_in_session and not pb_first_hour
 
 var string pb_pivot_bias = "---"
 var color pb_pivot_col = color.gray
 
-if pb_in_session and not na(lvl_ipLevel)
+if pb_in_session and not na(lvl_ipLevel) and not lvl_far
     float pvt_zone = pb_atr * 0.005
     if close > lvl_ipLevel + pvt_zone
         pb_pivot_bias := "BULLISH"
@@ -2629,7 +2755,7 @@ var int otf_up_count = 0
 var int otf_dn_count = 0
 
 // Self-contained RTH tracker to fix compiling errors and ensure all-day tracking
-bool amt_rth_in_sess = not na(time(timeframe.period, SESS_RTH, u_tz))
+bool amt_rth_in_sess = not na(time(timeframe.period, rth_sess_run, u_tz))
 bool amt_rth_start   = amt_rth_in_sess and not amt_rth_in_sess[1]
 
 if amt_rth_start
@@ -2667,9 +2793,17 @@ if cc_is_rth_start
 float pb_pdh = na(pb_open_pdh) ? pd_High : pb_open_pdh
 float pb_pdl = na(pb_open_pdl) ? pd_Low : pb_open_pdl
 
+// Today's IB once it is complete: one that began on or after the trade date's start (the 17:00 open, or the
+// chart's first bar). Until then the overnight range, and no Non-Trend Day (v1.2.3: with an IB Calc Period from
+// 09:00 it read yesterday's IB at 08:30-08:59; with one to 10:00 it said Non-Trend Day from 09:30).
+var int pb_day_start_t = na
+if pd_new_day or na(pb_day_start_t)
+    pb_day_start_t := time
+bool pb_ib_today = not na(current_ib_high) and not na(ib_start_t) and ib_start_t >= pb_day_start_t
+
 if amt_rth_in_sess
-    float ref_h = not na(current_ib_high) ? current_ib_high : amt_pmHigh
-    float ref_l = not na(current_ib_low)  ? current_ib_low  : amt_pmLow
+    float ref_h = pb_ib_today ? current_ib_high : amt_pmHigh
+    float ref_l = pb_ib_today ? current_ib_low  : amt_pmLow
     
     if not na(ref_h) and not na(ref_l)
         mem_upper := ref_h
@@ -2817,8 +2951,8 @@ if amt_rth_in_sess
             is_real := true
 
         // ── 5. NON-TREND DAY ──
-        // IB holding, no meaningful extension either direction
-        else if pb_past_first_hour or not na(current_ib_high)
+        // IB holding, no meaningful extension either direction: only inside today's completed IB (v1.2.3)
+        else if pb_ib_today
             candidate := "Non-Trend Day"
             c_color   := color.gray
             is_real   := true
@@ -2856,7 +2990,7 @@ pb_get_tbl_size(string s) =>
     s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Normal" ? size.normal : size.large
 
 // Table Session Tracking
-bool tbl_in_sess = not na(time(timeframe.period, tbl_session, u_tz))
+bool tbl_in_sess = not na(time(timeframe.period, tbl_sess_run, u_tz))
 bool tbl_sess_start = tbl_in_sess and not tbl_in_sess[1]
 bool tbl_sess_end = not tbl_in_sess and tbl_in_sess[1]
 
