@@ -496,10 +496,11 @@ alertcap_window_min = input.int(60, "Window (minutes)", minval=5, maxval=1440, g
 
 // --- Added in v1.2.4 ---
 // Declared after every older input so the inputs above keep the values saved on charts and alerts (TradingView
-// keeps saved values in input order); group= shows each in its own section.
-inst_hours       = input.bool(true, "Use Instrument Hours", group=g_gen, tooltip="Session fields are written for ES's regular hours (08:30-15:00 CT). On another market they move to its own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close, the overnight start stays at 17:00. ES, NQ, YM and RTY are unchanged. Use a bar size the market's open and close fall on: 1, 5 or 10 minutes on GC (1 or 5 on SI and PL); on a 15- or 30-minute GC chart the IB and the RTH open start at 07:30. Leave the session fields at their defaults: one typed in the market's own hours would move again. Off: every field as typed on every market.")
+// keeps saved values in input order); group= shows each in its own section. The two alert inputs come first,
+// right after the storm cap's, so 18. Alerts stays in one piece.
 lvl_alert_mode   = input.string("Cross", "Level Alert Mode", options=["Cross", "Zone Entry", "Both"], group=g_alerts, tooltip="Choose crosses, entries into a price band around the level, or both. This applies to the enabled level-cross alerts (daily levels, IB, OVN, VWAP, prior day, week and month, Weekly Open, Developing POC/VAH/VAL). Touch, inventory and 80% Rule alerts keep their own behavior. A TradingView alert keeps the settings it was created with: re-create it after changing this.")
 alert_zone_ticks = input.int(4, "Structure Alert Zone Half-Width (ticks)", minval=1, maxval=1000, group=g_alerts, tooltip="Half-width of the band around each structural level for Zone Entry alerts, in the instrument's ticks. The daily levels use their own zone (Zone Size Mode in group 2).")
+inst_hours       = input.bool(true, "Use Instrument Hours", group=g_gen, tooltip="Session fields are written for ES's regular hours (08:30-15:00 CT). On another market they move to its own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close, the overnight start stays at 17:00. ES, NQ, YM and RTY are unchanged. Use a bar size the market's open and close fall on: 1, 5 or 10 minutes on GC (1 or 5 on SI and PL); on a 15- or 30-minute GC chart the IB and the RTH open start at 07:30. Leave the session fields at their defaults: one typed in the market's own hours would move again. Off: every field as typed on every market.")
 
 // ============================================================================
 // EACH MARKET'S OWN HOURS (Use Instrument Hours, v1.2.4)
@@ -699,9 +700,11 @@ bool  alert_on_cross = lvl_alert_mode != "Zone Entry"
 bool  alert_on_zone  = lvl_alert_mode != "Cross"
 float alert_zone_hw  = alert_zone_ticks * syminfo.mintick
 
-// The close is inside the level's band and the bar before's close wasn't inside the band then. Called on every
-// bar (as ta.cross* is) so its history stays whole.
-f_zone_in(float _lvl, float _hw) => not na(_lvl) and math.abs(close - _lvl) <= _hw and not (not na(_lvl[1]) and math.abs(close[1] - _lvl[1]) <= _hw[1])
+// The close is inside the level's band and the bar before's close wasn't inside the band then. A level that was
+// na on the bar before has nothing to enter from and doesn't fire, as NinjaTrader's LevelAlertTracker needs the
+// last bar's observation: the IB on the bar it completes, the Developing POC/VAH/VAL on the first live bar.
+// Called on every bar (as ta.cross* is) so its history stays whole.
+f_zone_in(float _lvl, float _hw) => not na(_lvl) and not na(_lvl[1]) and math.abs(close - _lvl) <= _hw and not (math.abs(close[1] - _lvl[1]) <= _hw[1])
 
 // A band's half-width at the instrument's decimals (at most 4), not snapped to a tick: an ATR zone's ±1.117
 // reads ±1.12, not ±1.00 (NinjaTrader's MathEx.Width).
