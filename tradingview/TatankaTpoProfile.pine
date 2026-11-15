@@ -399,7 +399,11 @@ draw_saved(Drawn d, int reserve, int ext_now) =>
 // -----------------------------------------------------------------------------
 // 7. MAIN LOGIC LOOP (NinjaTrader OnBarUpdate; it skips the first bar)
 // -----------------------------------------------------------------------------
-if bar_index >= 1
+// NinjaTrader calculates On bar close: a bar counts once it has closed, so the forming bar adds no letters and the
+// developing day and Extend POC run to the last closed bar (proc_t, NinjaTrader's Times[0][0]).
+var int proc_t = na
+if bar_index >= 1 and barstate.isconfirmed
+    proc_t := time
     if has_live and (new_sess or not time_ok)
         ProfileData prof = build_profile(tpo_rows, start_t, last_t, live_step)
         if not na(prof)
@@ -436,12 +440,12 @@ var Drawn live_drawn  = Drawn.new(array.new<box>(), array.new<line>(), array.new
 if barstate.islast
     // The developing day is drawn again on every update (cleaned first, so it disappears when toggled off)
     clear_drawn(live_drawn)
-    ProfileData live = show_live and live_in ? build_profile(tpo_rows, start_t, time, live_step) : na
+    ProfileData live = show_live and live_in ? build_profile(tpo_rows, start_t, nz(proc_t, time), live_step) : na
     // A developing day that needs more boxes than TradingView draws is an outline (NinjaTrader draws it in letters),
     // not letters cut off at the top; then it reserves no boxes and the saved days keep them
     bool live_boxes = na(live) ? false : live.total_letters <= MAX_BOXES
     int live_need = live_boxes ? live.total_letters : 0
-    int ext_now = time + COL_MS   // NinjaTrader: the last bar plus one bar
+    int ext_now = nz(proc_t, time) + COL_MS   // NinjaTrader: the last closed bar plus one bar
     int live_ext = ext_poc ? ext_now : na
     // Saved days are drawn once: again only when a day is saved, when the developing day needs boxes they hold, or
     // when it gives back boxes they were drawn without (it became an outline; at most once a day)

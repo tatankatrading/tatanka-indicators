@@ -55,7 +55,7 @@ Settings worth knowing:
 - **Block Size (Minutes):** 30 by default, one letter per block, from 5 to 240. Letters count from the session open.
 - **Auto Row Height / Target Rows Per Day:** sizes each day's rows from the last closed day's daily ATR, so ES and NQ both look right without changing settings. Each day keeps its own row height. Turn Auto off to set **Row Height (Ticks, Manual)**, whole ticks from 1 to 100.
 - **Days with Letter Detail / Max Polyline Days:** how many days get letters (3 by default) and how many get outlines. Lower them if the chart is slow.
-- **Show Value Area, Extend POC Through Next RTH Session, Show Developing:** the value area lines, carrying the POC into the next session, and the live session's profile. All three are off by default.
+- **Show Value Area, Extend POC Through Next RTH Session, Show Developing:** the value area lines, carrying the POC into the next session, and the live session's profile. All three are off by default. A bar counts once it has closed, so the live profile doesn't show the bar still forming.
 
 **On TradingView** (v1.1.0) the profile follows NinjaTrader's v1.1.0: the same rows, sessions, letters, defaults and colors. What differs:
 

@@ -25,6 +25,7 @@ All notable changes to the Tatanka Trading free indicators. Versions match the T
   8. New **Extend POC Through Next RTH Session** (off by default).
   9. New **Session → Use Instrument Hours** (on by default, futures only). Session Time, written for ES's hours in the script's **Timezone**, moves to the market's own: 0830-1500 runs 0720-1230 on GC and 0800-1330 on CL. ES, NQ, YM and RTY don't change.
   10. With **Filter by Time** off, each trading session of the chart gets one profile, not each calendar day.
+  11. A bar counts once it has closed, as NinjaTrader calculates the profile on bar close. The developing day and Extend POC no longer include the bar still forming.
 
   Charts that already have the script keep their saved settings, including the old defaults, until you change or reset them. A chart saved with a fractional Row Height (such as 2.5), more than 100 ticks, or a Block Size over 240 minutes needs that setting entered again.
 - **November 13, 2026: Gap Analysis v1.1.0** (TradingView). Follows the NinjaTrader Gap Analysis v1.1.0.
