@@ -8,6 +8,7 @@
 //   TEXT : the conditional. May contain → and – , just not the "|" delimiter.
 //          Use \n (backslash-n) inside TEXT to force a line break, e.g. trigger\n[structural].
 //   Lines starting with # are ignored.
+// Settings, defaults and drawing as NinjaTrader TatankaIfThenBiasTable.cs v1.0.0.
 indicator("If/Then Bias Table", overlay = true, max_lines_count = 100, max_labels_count = 100, max_boxes_count = 100)
 
 
@@ -19,24 +20,24 @@ i_label     = input.string("ES", "Instrument label", group = g_gen)
 i_src       = input.source(close, "Price source", group = g_gen, tooltip = "What 'where are we' reads. close updates live on the last bar each tick.")
 i_posStr    = input.string("Middle Right", "Table position", options = ["Top Right","Middle Right","Bottom Right","Top Left","Middle Left","Bottom Left"], group = g_gen)
 i_sizeStr   = input.string("Normal", "Text size", options = ["Tiny","Small","Normal","Large"], group = g_gen)
-i_showLines = input.bool(false, "Plot boundary lines on chart", group = g_gen, tooltip = "Draws a level line at each row's Lo (skips Lo = 0).")
-i_lineWidth = input.int(1, "Boundary line width", minval = 1, maxval = 5, group = g_gen, tooltip = "Thickness of the plotted boundary lines.")
-i_lineStyle = input.string("Dashed", "Boundary line style", options = ["Solid","Dashed","Dotted"], group = g_gen)
-i_lineColor = input.string("Position", "Line/label color", options = ["Bias","Position"], group = g_gen, tooltip = "Position = auto by where the level sits vs price: above = resistance, below = support, within the ATR band = neutral grey (not yet resolved). Bias = the U/V/N/D color you typed per row.")
-i_atrLen    = input.int(14, "ATR length (Position band, daily)", minval = 1, group = g_gen, tooltip = "Length of the daily ATR used to size the neutral band in Position color mode and the optional line zones. Pulled from the daily timeframe regardless of chart timeframe.")
-i_atrPct    = input.float(10, "ATR band threshold (%)", minval = 0, step = 5, group = g_gen, tooltip = "Position mode. A level within this % of the 14-day ATR from price shows neutral grey instead of committing to support/resistance.")
+i_showLines = input.bool(true, "Plot boundary lines on chart", group = g_gen, tooltip = "Draws a level line at each row's Lo above 0 (skips Lo = 0).")
+i_lineWidth = input.int(2, "Boundary line width", minval = 1, maxval = 5, group = g_gen, tooltip = "Thickness of the plotted boundary lines.")
+i_lineStyle = input.string("Solid", "Boundary line style", options = ["Solid","Dashed","Dotted"], group = g_gen)
+i_lineColor = input.string("Bias", "Line/label color", options = ["Bias","Position"], group = g_gen, tooltip = "Bias = the U/V/N/D color you typed per row. Position = auto by where the level sits vs price: above = resistance, below = support, within the ATR band = neutral (not yet resolved), in the three Position colors below. Pivot (P) rows stay yellow either way.")
+i_atrLen    = input.int(14, "ATR length (Position band, daily)", minval = 1, group = g_gen, tooltip = "Length of the daily ATR (Wilder) used to size the neutral band in Position color mode and the optional line zones. Pulled from the daily timeframe regardless of chart timeframe: the ATR through the previous session's close, so it holds still all day.")
+i_atrPct    = input.float(10, "ATR band threshold (%)", minval = 0, step = 5, group = g_gen, tooltip = "Position mode. A level within this % of the daily ATR from price (edges included) shows the neutral color instead of committing to support/resistance.")
 i_showZones = input.bool(false, "Plot ATR zones around lines", group = g_gen, tooltip = "Fills a band on each side of the Lo line. Width = daily ATR × Zone ATR %.")
-i_zonePct   = input.float(10, "Zone ATR % (each side)", minval = 0, step = 1, group = g_gen, tooltip = "How wide the zone is on each side of the line, as a percent of the daily ATR. Example: line 50, ATR 20, 5% → zone 49–51.")
-i_zoneOpac  = input.int(85, "Zone fill opacity", minval = 0, maxval = 100, group = g_gen, tooltip = "Transparency of the zone fill. 100 = invisible, 0 = solid. Inactive rows are a bit more faded.")
-i_colAbove  = input.color(color.rgb(168,68,64), "Position: above price (resistance)", group = g_gen, tooltip = "Position mode color when the level sits above price.")
-i_colBelow  = input.color(color.rgb(99,153,34), "Position: below price (support)", group = g_gen, tooltip = "Position mode color when the level sits below price.")
-i_colWithin = input.color(color.rgb(136,135,128), "Position: within ATR band (neutral)", group = g_gen, tooltip = "Position mode color when price is inside the ATR band around the level — level unresolved.")
-i_lineLabels = input.bool(false, "Label boundary lines", group = g_gen, tooltip = "Prints text on each line — plain text, no box, like a manual horizontal-line label.")
-i_labelWhat = input.string("Text", "Line label content", options = ["Text","Price","Price + Text"], group = g_gen, tooltip = "Text = the row's if/then conditional. Price = the Lo value. Price + Text = both.")
-i_wrapChars = input.int(28, "Line label wrap width (chars, 0 = off)", minval = 0, maxval = 120, group = g_gen, tooltip = "Breaks the label at the nearest word boundary once a line hits this many chars. 0 = single long line. Lower it if labels still run off on mobile. Manual \\n breaks are always kept.")
-i_labelOff  = input.int(50, "Line label offset (bars right of last candle)", minval = 0, maxval = 500, group = g_gen, tooltip = "Right-aligned labels are placed this many bars to the right of the last candle. Bump it up until they land at the right edge / bottom-of-range zone for your usual zoom.")
-i_labelBg   = input.bool(false, "Label background", group = g_gen, tooltip = "Draws a filled plate behind each label (uses the table background color). Off = plain text only.")
-i_showTable = input.bool(true, "Show table", group = g_gen, tooltip = "Turn off if you want the lines + labels to carry the info instead.")
+i_zonePct   = input.float(2, "Zone ATR % (each side)", minval = 0, step = 1, group = g_gen, tooltip = "How wide the zone is on each side of the line, as a percent of the daily ATR. Example: line 50, ATR 20, 5% → zone 49–51.")
+i_zoneOpac  = input.int(75, "Zone fill opacity", minval = 0, maxval = 100, group = g_gen, tooltip = "Transparency of the zone fill. 100 = invisible, 0 = solid. Inactive rows add 8 (a bit more faded).")
+i_colAbove  = input.color(color.rgb(242,54,69), "Position: above price (resistance)", group = g_gen, tooltip = "Position mode color when the level sits above price.")
+i_colBelow  = input.color(color.rgb(76,175,80), "Position: below price (support)", group = g_gen, tooltip = "Position mode color when the level sits below price.")
+i_colWithin = input.color(color.rgb(255,235,59), "Position: within ATR band (neutral)", group = g_gen, tooltip = "Position mode color when price is inside the ATR band around the level — level unresolved.")
+i_lineLabels = input.bool(true, "Label boundary lines", group = g_gen, tooltip = "Prints right-aligned text just above each line (Lo above 0), like a manual horizontal-line label. Label background puts a plate behind it.")
+i_labelWhat = input.string("Price + Text", "Line label content", options = ["Text","Price","Price + Text"], group = g_gen, tooltip = "Text = the row's if/then conditional. Price = the Lo value. Price + Text = both.")
+i_wrapChars = input.int(50, "Line label wrap width (chars, 0 = off)", minval = 0, maxval = 120, group = g_gen, tooltip = "Breaks the label at the nearest word boundary once a line hits this many chars. 0 = single long line. Lower it if labels still run off on mobile. Manual \\n breaks are always kept.")
+i_labelOff  = input.int(75, "Line label offset (bars right of last candle)", minval = 0, maxval = 500, group = g_gen, tooltip = "Right-aligned labels are placed this many bars to the right of the last candle. Bump it up until they land at the right edge / bottom-of-range zone for your usual zoom.")
+i_labelBg   = input.bool(true, "Label background", group = g_gen, tooltip = "Draws a filled plate behind each label (uses the table background color). Off = plain text only.")
+i_showTable = input.bool(false, "Show table", group = g_gen, tooltip = "Turn off if you want the lines + labels to carry the info instead.")
 
 
 g_style = "═══ Table style ═══"
@@ -62,8 +63,30 @@ posColor(float level, float price, float buf) =>
     level > price + buf ? i_colAbove : level < price - buf ? i_colBelow : i_colWithin
 
 
+// At most two decimals, a half cent rounded away from zero, as NinjaTrader's Format: "0.##" keeps the
+// leading zero below 1 (0.5, not .5), and a negative half cent rounds down as a positive one rounds up
+// (math.round alone rounds every tie up). Prices are not rounded to the tick: an HLC3 source can show 5000.08.
+fmt(float v) =>
+    float r = math.round(math.abs(v), 2)
+    str.tostring(v < 0 and r > 0 ? -r : r, "0.##")
+
+
 rangeStr(float lo, float hi) =>
-    hi > 1000000 ? str.tostring(lo, "#.##") + "+" : lo <= 0 ? "<" + str.tostring(hi, "#.##") : str.tostring(lo, "#.##") + "–" + str.tostring(hi, "#.##")
+    hi > 1000000 ? fmt(lo) + "+" : lo <= 0 ? "<" + fmt(hi) : fmt(lo) + "–" + fmt(hi)
+
+
+// Split that keeps empty fields, as NinjaTrader's string.Split does: "U|5000|5050|" has 4 fields (the
+// last one empty), "a  b" has 3 words.
+splitKeep(string s, string sep) =>
+    out  = array.new_string()
+    rest = s
+    p    = str.pos(rest, sep)
+    while not na(p)
+        array.push(out, str.substring(rest, 0, p))
+        rest := str.substring(rest, p + str.length(sep))
+        p    := str.pos(rest, sep)
+    array.push(out, rest)
+    out
 
 
 num(string s) =>
@@ -79,7 +102,7 @@ num(string s) =>
 wrapText(string s, int maxChars) =>
     s0 = str.replace_all(s, "\\n", "\n")
     string outStr = ""
-    hardLines = str.split(s0, "\n")
+    hardLines = splitKeep(s0, "\n")
     if array.size(hardLines) > 0
         for hi = 0 to array.size(hardLines) - 1
             seg = array.get(hardLines, hi)
@@ -87,7 +110,7 @@ wrapText(string s, int maxChars) =>
             if maxChars <= 0
                 segOut := seg
             else
-                words = str.split(seg, " ")
+                words = splitKeep(seg, " ")
                 string curLine = ""
                 if array.size(words) > 0
                     for wi = 0 to array.size(words) - 1
@@ -109,7 +132,13 @@ txtSize  = i_sizeStr == "Tiny" ? size.tiny : i_sizeStr == "Small" ? size.small :
 lineStyleConst = i_lineStyle == "Solid" ? line.style_solid : i_lineStyle == "Dotted" ? line.style_dotted : line.style_dashed
 
 
-atrVal = request.security(syminfo.tickerid, "D", ta.atr(i_atrLen)[1], lookahead = barmerge.lookahead_off)
+// The ATR through the daily bar before the one holding the last chart bar, as NinjaTrader's
+// dailyAtr.Previous. Up to daily charts: [1] with lookahead_on, read from the daily bar holding this bar
+// (the no-repaint form); lookahead_off read a day further back when the last bar was history and closed
+// before its day did (a thin market, a replay). Above daily: lookahead_off, the last daily bar inside the
+// chart bar. In realtime both read the forming daily bar, whose [1] is the previous day's ATR.
+atrLook = timeframe.in_seconds(timeframe.period) > 86400 ? barmerge.lookahead_off : barmerge.lookahead_on
+atrVal = request.security(syminfo.tickerid, "D", ta.atr(i_atrLen)[1], lookahead = atrLook)
 zoneBand = na(atrVal) ? 0.0 : atrVal * i_zonePct / 100.0
 
 
@@ -139,7 +168,7 @@ if barstate.islast
 
 
     // ─── parse the pasted block into row arrays ───
-    lines = str.split(i_block, "\n")
+    lines = splitKeep(i_block, "\n")
     aLo = array.new_float()
     aHi = array.new_float()
     aBc = array.new_string()
@@ -151,7 +180,7 @@ if barstate.islast
             ln = array.get(lines, i)
             if str.length(ln) > 0
                 if str.substring(ln, 0, 1) != "#"
-                    parts = str.split(ln, "|")
+                    parts = splitKeep(ln, "|")
                     if array.size(parts) >= 4
                         bcRaw = str.upper(array.get(parts, 0))
                         bc    = str.length(bcRaw) > 0 ? str.substring(bcRaw, 0, 1) : "N"
@@ -208,7 +237,7 @@ if barstate.islast
                 if i_showLines
                     array.push(zlines, line.new(bar_index, lo, bar_index + 1, lo, xloc = xloc.bar_index, extend = extend.both, color = lcol, width = lw, style = lineStyleConst))
                 if i_lineLabels
-                    ltxt = i_labelWhat == "Price" ? str.tostring(lo, "#.##") : i_labelWhat == "Price + Text" ? str.tostring(lo, "#.##") + " - " + wrapText(array.get(aTx, i), i_wrapChars) : wrapText(array.get(aTx, i), i_wrapChars)
+                    ltxt = i_labelWhat == "Price" ? fmt(lo) : i_labelWhat == "Price + Text" ? fmt(lo) + " - " + wrapText(array.get(aTx, i), i_wrapChars) : wrapText(array.get(aTx, i), i_wrapChars)
                     array.push(zlabels, label.new(bar_index + i_labelOff, lo, ltxt, xloc = xloc.bar_index, style = label.style_label_lower_right, color = i_labelBg ? i_bgColor : color.new(color.black, 100), textcolor = tcol, size = txtSize, textalign = text.align_right))
 
 
@@ -219,9 +248,9 @@ if barstate.islast
         t := table.new(posConst, 3, cnt + 1, border_width = 1, border_color = i_borderCol, frame_width = 1, frame_color = i_borderCol)
 
 
-        hdrCol = activeRow >= 0 ? biasColor(array.get(aBc, activeRow)) : color.gray
-        table.cell(t, 0, 0, "",                            bgcolor = i_bgColor)
-        table.cell(t, 1, 0, str.tostring(px, "#.##"),      text_color = color.white, text_size = txtSize, bgcolor = hdrCol,    text_halign = text.align_center)
+        hdrCol = activeRow >= 0 ? biasColor(array.get(aBc, activeRow)) : color.rgb(128,128,128)
+        table.cell(t, 0, 0, "",                            text_size = txtSize, bgcolor = i_bgColor)
+        table.cell(t, 1, 0, fmt(px),                       text_color = color.white, text_size = txtSize, bgcolor = hdrCol,    text_halign = text.align_center)
         table.cell(t, 2, 0, i_label + "  if / then",       text_color = color.white, text_size = txtSize, bgcolor = i_bgColor, text_halign = text.align_left)
 
 
@@ -230,7 +259,7 @@ if barstate.islast
                 isA  = i == activeRow
                 bcol = biasColor(array.get(aBc, i))
                 rbg  = isA ? color.new(bcol, 100 - i_hiOpacity) : i_bgColor
-                tcol = isA ? color.white : color.new(color.silver, 30)
+                tcol = isA ? color.white : color.new(color.rgb(192,192,192), 30)
                 table.cell(t, 0, i + 1, isA ? "►" : "",                              text_color = bcol, text_size = txtSize, bgcolor = rbg, text_halign = text.align_center)
                 table.cell(t, 1, i + 1, rangeStr(array.get(aLo, i), array.get(aHi, i)), text_color = bcol, text_size = txtSize, bgcolor = rbg, text_halign = text.align_right)
                 table.cell(t, 2, i + 1, array.get(aTx, i),                            text_color = tcol, text_size = txtSize, bgcolor = rbg, text_halign = text.align_left)
