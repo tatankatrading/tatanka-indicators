@@ -21,10 +21,10 @@ tz_disp  = input.string("America/Chicago", "Timezone", options=["America/Chicago
 blk_min  = input.int(30, "Block Size (Minutes)", minval=5, maxval=240, group=grp_sess)
 auto_row = input.bool(true, "Auto Row Height", group=grp_sess, tooltip="Sizes each day's rows from the last closed day's daily ATR(10), to about Target Rows Per Day.")
 tgt_rows = input.int(80, "Target Rows Per Day (Auto)", minval=15, maxval=100, group=grp_sess, tooltip="Only used when Auto Row Height is on. More rows = finer detail but uses more boxes.")
-row_mult = input.int(8, "Row Height (Ticks, Manual)", minval=1, maxval=100, group=grp_sess, tooltip="Used when Auto Row Height is off, and until the chart has 11 days.")
+row_mult = input.int(8, "Row Height (Ticks, Manual)", minval=1, maxval=100, group=grp_sess, tooltip="Used when Auto Row Height is off, and on symbols with fewer than 11 daily bars.")
 // History
 box_days  = input.int(3, "Days with Letter Detail", minval=1, maxval=5, group=grp_hist,
-     tooltip="This many recent days get individual letter boxes. Older days become polyline outlines. TradingView draws at most 500 boxes: newest first (after the developing day, when shown), a day whose boxes don't fit is drawn as an outline instead, and so are the older ones.")
+     tooltip="This many recent days get individual letter boxes. Older days become polyline outlines. TradingView draws at most 500 boxes: newest first (after the developing day, when shown), a day whose boxes don't fit is drawn as an outline instead, and so are the older ones, also with Show Polyline Outlines off. A developing day that needs more than 500 boxes is drawn as an outline too, and these days keep the boxes (likelier with Filter by Time off, a small Block Size or many Target Rows).")
 show_poly = input.bool(true, "Show Polyline Outlines (Older Days)", group=grp_hist)
 poly_days = input.int(15, "Max Polyline Days", minval=1, maxval=50, group=grp_hist,
      tooltip="Maximum number of older sessions to draw as polyline outlines.")
@@ -76,6 +76,7 @@ type Drawn
     int             poc_base  // that line's end without the extension
     int             seq       // saved_seq when the saved days were drawn
     int             box_count
+    int             reserve   // the developing day's boxes the saved days were drawn beside
 get_letter(int index) =>
     index >= 0 and index < str.length(LETTERS) ? str.substring(LETTERS, index, index + 1) : "?"
 // Rounds half away from zero, as NinjaTrader's Math.Round(x, MidpointRounding.AwayFromZero) (math.round rounds ties up)
@@ -93,7 +94,9 @@ nt_atr(simple int n) =>
 // Auto-scale from the last CLOSED day's ATR and that day's index, the same on historical and live bars (NinjaTrader's
 // Day series: the developing day isn't closed)
 [daily_atr, daily_idx] = request.security(syminfo.tickerid, "D", [nt_atr(10)[1], bar_index[1]], lookahead = barmerge.lookahead_on)
-// The row height a session starts with (NinjaTrader GetTickStep): the manual one until the chart has 11 days
+// The row height a session starts with (NinjaTrader GetTickStep): the manual one when Auto Row Height is off or the
+// symbol has fewer than 11 daily bars (the daily series here is the symbol's whole daily history, not only the days on
+// the chart as NinjaTrader's Day series is)
 row_step() =>
     float tick = syminfo.mintick > 0 ? syminfo.mintick : 0.01
     float mult = row_mult
@@ -360,7 +363,8 @@ clear_drawn(Drawn d) =>
     d.poc := na
     d.box_count := 0
 // The saved days (NinjaTrader OnRender): the newest Days with Letter Detail in letters, newest first while their boxes
-// fit beside `reserve` (the developing day's); the rest of them, and up to Max Polyline Days before them, as outlines.
+// fit beside `reserve` (the developing day's); the rest of them (also with Show Polyline Outlines off), and up to Max
+// Polyline Days before them, as outlines.
 // Drawn oldest first, as NinjaTrader paints them. ext_now: the latest day's Extend POC end (the last bar).
 draw_saved(Drawn d, int reserve, int ext_now) =>
     clear_drawn(d)
@@ -384,13 +388,14 @@ draw_saved(Drawn d, int reserve, int ext_now) =>
             if i >= fit_from
                 poc_line := draw_letter_boxes(prof, ext, MAX_BOXES, d)
                 base := prof.time_start + (prof.max_count + 5) * COL_MS + offset_ms
-            else if show_poly
+            else
                 poc_line := draw_polyline(prof, ext, d)
                 base := prof.time_start + (prof.max_count + 3) * COL_MS + offset_ms
             if i == total - 1
                 d.poc := poc_line
                 d.poc_base := base
     d.seq := saved_seq
+    d.reserve := reserve
 // -----------------------------------------------------------------------------
 // 7. MAIN LOGIC LOOP (NinjaTrader OnBarUpdate; it skips the first bar)
 // -----------------------------------------------------------------------------
@@ -426,18 +431,25 @@ if bar_index >= 1
 // -----------------------------------------------------------------------------
 // 8. DRAW ON LAST BAR
 // -----------------------------------------------------------------------------
-var Drawn saved_drawn = Drawn.new(array.new<box>(), array.new<line>(), array.new<polyline>(), na, na, -1, 0)
-var Drawn live_drawn  = Drawn.new(array.new<box>(), array.new<line>(), array.new<polyline>(), na, na, -1, 0)
+var Drawn saved_drawn = Drawn.new(array.new<box>(), array.new<line>(), array.new<polyline>(), na, na, -1, 0, 0)
+var Drawn live_drawn  = Drawn.new(array.new<box>(), array.new<line>(), array.new<polyline>(), na, na, -1, 0, 0)
 if barstate.islast
     // The developing day is drawn again on every update (cleaned first, so it disappears when toggled off)
     clear_drawn(live_drawn)
     ProfileData live = show_live and live_in ? build_profile(tpo_rows, start_t, time, live_step) : na
-    int live_need = na(live) ? 0 : math.min(live.total_letters, MAX_BOXES)
+    // A developing day that needs more boxes than TradingView draws is an outline (NinjaTrader draws it in letters),
+    // not letters cut off at the top; then it reserves no boxes and the saved days keep them
+    bool live_boxes = na(live) ? false : live.total_letters <= MAX_BOXES
+    int live_need = live_boxes ? live.total_letters : 0
     int ext_now = time + COL_MS   // NinjaTrader: the last bar plus one bar
-    // Saved days are drawn once: again only when a day is saved, or when the developing day needs boxes they hold
-    if saved_drawn.seq != saved_seq or (saved_drawn.box_count > 0 and saved_drawn.box_count + live_need > MAX_BOXES)
+    int live_ext = ext_poc ? ext_now : na
+    // Saved days are drawn once: again only when a day is saved, when the developing day needs boxes they hold, or
+    // when it gives back boxes they were drawn without (it became an outline; at most once a day)
+    if saved_drawn.seq != saved_seq or (saved_drawn.box_count > 0 and saved_drawn.box_count + live_need > MAX_BOXES) or live_need < saved_drawn.reserve
         draw_saved(saved_drawn, live_need, ext_now)
     else if ext_poc and not na(saved_drawn.poc)
         line.set_x2(saved_drawn.poc, math.max(saved_drawn.poc_base, ext_now))
-    if not na(live)
-        draw_letter_boxes(live, ext_poc ? ext_now : na, MAX_BOXES - saved_drawn.box_count, live_drawn)
+    if live_boxes
+        draw_letter_boxes(live, live_ext, MAX_BOXES - saved_drawn.box_count, live_drawn)
+    else if not na(live)
+        draw_polyline(live, live_ext, live_drawn)
