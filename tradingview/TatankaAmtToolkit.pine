@@ -201,7 +201,7 @@ lbl_tags     = input.bool(true, "Show Price-Axis Tags", group=g_gen)
 tzguard_enable = input.bool(true, "Warn if Session Times Were Changed", group=g_gen, tooltip="Every session field and hour input in this indicator is CME EXCHANGE TIME (Central) and should be left at its default. Retyping them in your local timezone silently shifts every level. To see times on your own clock, change the CHART timezone in TradingView (the clock at the bottom-right of the chart) - not these fields. This warning prints on the chart if any session field no longer matches its exchange-time default.")
 
 // --- 2. Daily Levels ---
-lvl_text            = input.text_area(title="Paste Levels Here", defval="", confirm=true, group=g_lvl, tooltip="Paste the one-line paste line:\n2026-09-30, 5500, 5510, 5525, 5490, 5475\n(date, pivot, then prices; above the pivot = resistance, below = support)\n\nor the three-line block:\nPivot Level: 5500\nResistance Levels: 5510, 5525, 5540\nSupport Levels: 5490, 5475, 5460\n\nIf both are pasted, the paste line wins. Prices are comma-separated decimals.")
+lvl_text            = input.text_area(title="Paste Levels Here", defval="", confirm=true, group=g_lvl, tooltip="Paste the one-line paste line:\n2026-09-30, 5500, 5510, 5525, 5490, 5475\n(date, pivot, then prices; above the pivot = resistance, below = support)\n\nor the three-line block:\nPivot Level: 5500\nResistance Levels: 5510, 5525, 5540\nSupport Levels: 5490, 5475, 5460\n\nIf both are pasted, the paste line wins. Prices are comma-separated decimals.\n\nRejected (as in NinjaTrader; the reason shows at the bottom of the chart): a price more than 20% from the pivot (a thousands separator splits 7,745.25 into 7 and 745.25: write 7745.25), a Symbol: line for another market, a pivot more than 20% from the chart price. Levels dated before the chart's trading date show STALE LEVELS.")
 lvl_showLine        = input.bool(true, "Show Level Lines", group=g_lvl, tooltip="Draws the level as a line at the exact price.")
 lvl_ip_color        = input.color(title="Pivot Color", defval=color.yellow, group=g_lvl)
 lvl_bull_color      = input.color(title="Resistance Color", defval=color.red, group=g_lvl)
@@ -2243,16 +2243,20 @@ if lvl_color_flip
             else if isFlipped and close > lvl + lvl_flip_buffer
                 array.set(lvl_bearFlipped, i, false)
 
+// Another symbol's levels: a pivot more than 20% from the chart price rejects them (NinjaTrader's
+// LevelFileSource.Validate, v1.2.4). Against each bar's close, so the last bar's decides what is drawn and alerted.
+bool lvl_far = not na(lvl_ipLevel) and close > 0 and math.abs(lvl_ipLevel / close - 1) > 0.2
+
 draw_daily_levels() =>
     lvl_delete_all_objects()
     
     // Centers text in the bottom half of the zone, or exactly on the line if zones are disabled
     float lvl_labelYOffset = lvl_showZones ? -(lvl_halfZone / 2.0) : 0.0
     
-    if not na(lvl_ipLevel)
+    if not na(lvl_ipLevel) and not lvl_far
         lvl_draw_level(lvl_ipLevel, lvl_ip_color, 'PIVOT: ' + f_fmt_price(lvl_ipLevel), lvl_labelYOffset)
     
-    if array.size(lvl_bullLevels) > 0
+    if array.size(lvl_bullLevels) > 0 and not lvl_far
         for i = 0 to array.size(lvl_bullLevels) - 1
             level = array.get(lvl_bullLevels, i)
             bool isFlipped = lvl_color_flip and array.get(lvl_bullFlipped, i)
@@ -2260,7 +2264,7 @@ draw_daily_levels() =>
             string drawText = isFlipped ? 'FLIPPED RES' + str.tostring(i + 1) + ': ' + f_fmt_price(level) : 'RES' + str.tostring(i + 1) + ': ' + f_fmt_price(level)
             lvl_draw_level(level, drawColor, drawText, lvl_labelYOffset)
     
-    if array.size(lvl_bearLevels) > 0
+    if array.size(lvl_bearLevels) > 0 and not lvl_far
         for i = 0 to array.size(lvl_bearLevels) - 1
             level = array.get(lvl_bearLevels, i)
             bool isFlipped = lvl_color_flip and array.get(lvl_bearFlipped, i)
@@ -2275,29 +2279,51 @@ draw_daily_levels() =>
             label lbl = array.get(lvl_labelsList, i)
             label.set_x(lbl, new_x_position)
 
+// Paste checks (NinjaTrader's LevelsDocument and LevelFileSource, v1.2.4).
+// "2026-11-13" -> 20261113, and back.
+f_lvl_ymd(string _d) => int(str.tonumber(str.replace_all(_d, "-", "")))
+f_lvl_ymd_str(int _d) => str.tostring(math.floor(_d / 10000)) + "-" + (math.floor(_d / 100) % 100 < 10 ? "0" : "") + str.tostring(math.floor(_d / 100) % 100) + "-" + (_d % 100 < 10 ? "0" : "") + str.tostring(_d % 100)
+// Micro contracts read their parent's levels (MathEx.LevelsRoot).
+f_lvl_root(string _r) => _r == "MES" ? "ES" : _r == "MNQ" ? "NQ" : _r == "MCL" ? "CL" : _r == "MGC" ? "GC" : _r
+// The price in _a farthest from the pivot _p (na when _a is empty).
+f_lvl_farthest(float[] _a, float _p) => array.size(_a) == 0 ? na : math.abs(array.max(_a) - _p) >= math.abs(array.min(_a) - _p) ? array.max(_a) : array.min(_a)
+
 var string lvl_prevLevelsText = ""
 var int lvl_parse_bar = -1
+var string lvl_error = ""   // why the pasted levels were rejected ("" when they loaded)
+var int lvl_date = na       // their date (yyyymmdd), from the paste line or a Date: line, for STALE LEVELS
 if lvl_text != lvl_prevLevelsText
     lvl_ipLevel := na
     array.clear(lvl_bullLevels)
     array.clear(lvl_bearLevels)
     array.clear(lvl_bullFlipped)
     array.clear(lvl_bearFlipped)
+    lvl_error := ""
+    lvl_date := na
     
     if str.length(str.trim(lvl_text)) > 0
         // One-line paste line: "YYYY-MM-DD, pivot, prices...".
         // When present it wins over the labeled block, so pasting a whole message
         // (title + labeled block + paste line) can't load the levels twice.
         bool hasPaste = str.match(lvl_text, "\\d{4}-\\d{2}-\\d{2}\\s*,\\s*\\d") != ""
+        string lvl_symbol = ""
+        int lvl_hdr_date = na
         lines = str.split(lvl_text, '\n')
         if array.size(lines) > 0
             for i = 0 to array.size(lines) - 1
                 // Backticks come from copying a chat code block.
                 currentLine = str.trim(str.replace_all(array.get(lines, i), "`", ""))
+                // "Symbol: ES" and "Date: 2026-11-13" (or "Trading Date:") lines, as NinjaTrader reads them.
+                string upLine = str.upper(currentLine)
+                string symLine = str.match(upLine, "^SYMBOL\\s*:\\s*[A-Z0-9]+$")
+                lvl_symbol := symLine != "" ? str.trim(str.substring(symLine, str.pos(symLine, ":") + 1)) : lvl_symbol
+                string dateLine = str.match(upLine, "^(TRADING )?DATE\\s*:\\s*\\d{4}-\\d{2}-\\d{2}$")
+                lvl_hdr_date := dateLine != "" ? f_lvl_ymd(str.substring(dateLine, str.length(dateLine) - 10)) : lvl_hdr_date
                 
                 if hasPaste
                     if str.match(currentLine, "^\\d{4}-\\d{2}-\\d{2}\\s*,") != ""
                         // parts[0] = date, parts[1] = pivot; above the pivot = resistance, below = support
+                        lvl_date := f_lvl_ymd(str.substring(currentLine, 0, 10))
                         pasteParts = str.split(currentLine, ',')
                         float pastePivot = str.tonumber(str.trim(array.get(pasteParts, 1)))
                         lvl_ipLevel := pastePivot
@@ -2313,6 +2339,8 @@ if lvl_text != lvl_prevLevelsText
                 else if str.contains(currentLine, 'Pivot Level:')
                     ipLevelText = str.replace(currentLine, 'Pivot Level:', '')
                     lvl_ipLevel := str.tonumber(str.trim(ipLevelText))
+                    // "Pivot Level: 7,745.25" read as no pivot, and its resistance and support as twice as many prices
+                    lvl_error := lvl_error == "" and str.contains(ipLevelText, ",") ? "Pivot requires one price without thousands separators." : lvl_error
                 else if str.contains(currentLine, 'Resistance Levels:')
                     bullLevelsText = str.replace(currentLine, 'Resistance Levels:', '')
                     bullLevelsArray = str.split(bullLevelsText, ',')
@@ -2336,6 +2364,24 @@ if lvl_text != lvl_prevLevelsText
         if hasPaste
             array.sort(lvl_bullLevels, order.ascending)
             array.sort(lvl_bearLevels, order.descending)
+        lvl_date := hasPaste ? lvl_date : lvl_hdr_date
+        // A thousands separator splits one price into two ("7,745.25": 7 and 745.25), so a price more than 20%
+        // from the pivot rejects the paste.
+        float far_bull = f_lvl_farthest(lvl_bullLevels, lvl_ipLevel)
+        float far_bear = f_lvl_farthest(lvl_bearLevels, lvl_ipLevel)
+        float far_p = na(far_bull) ? far_bear : na(far_bear) ? far_bull : math.abs(far_bull - lvl_ipLevel) >= math.abs(far_bear - lvl_ipLevel) ? far_bull : far_bear
+        lvl_error := lvl_error == "" and not na(far_p) and math.abs(far_p - lvl_ipLevel) > math.abs(lvl_ipLevel) * 0.2 ? (hasPaste ? "A paste-line price is more than 20% from the pivot. Write prices without thousands separators." : "Price " + str.tostring(far_p) + " is more than 20% from the pivot. Write prices without thousands separators.") : lvl_error
+        // Another symbol's levels by their Symbol: line (a micro reads its parent's).
+        string chart_root = f_lvl_root(str.upper(syminfo.root))
+        lvl_error := lvl_error == "" and lvl_symbol != "" and f_lvl_root(lvl_symbol) != chart_root ? "Levels are for " + lvl_symbol + "; this chart reads " + chart_root + " levels." : lvl_error
+        // Rejected: no daily levels at all.
+        if lvl_error != ""
+            lvl_ipLevel := na
+            array.clear(lvl_bullLevels)
+            array.clear(lvl_bearLevels)
+            array.clear(lvl_bullFlipped)
+            array.clear(lvl_bearFlipped)
+            lvl_date := na
     
     lvl_prevLevelsText := lvl_text
     lvl_parse_bar := bar_index
@@ -2348,43 +2394,52 @@ if barstate.islast and (bar_index != lvl_last_drawn_bar or lvl_text != lvl_last_
     lvl_last_drawn_text := lvl_text
 
 // --- DAILY LEVEL ALERTS (aggregated loop alerts, paste-bar guard) ---
-if lvl_alerts and not na(lvl_prevClose) and lvl_parse_bar != bar_index
+// The zone the last bar's close was measured against (Zone Entry, v1.2.4).
+float lvl_prevHalfZone = lvl_halfZone[1]
+// One daily level's alert text this bar as Level Alert Mode sets it ("" for none): Cross Up/Down from the last
+// bar's close, and/or Zone Entry into its zone from outside the last bar's.
+f_level_events(string _name, float _lvl) =>
+    string _x = not alert_on_cross ? "" : lvl_prevClose <= _lvl and close > _lvl ? _name + " Cross Up @ " + f_fmt_price(_lvl) : lvl_prevClose >= _lvl and close < _lvl ? _name + " Cross Down @ " + f_fmt_price(_lvl) : ""
+    string _z = alert_on_zone and math.abs(close - _lvl) <= lvl_halfZone and not (math.abs(lvl_prevClose - _lvl) <= lvl_prevHalfZone) ? _name + " Zone Entry @ " + f_fmt_price(_lvl) + " (±" + f_fmt_width(lvl_halfZone) + ")" : ""
+    _x + (_x != "" and _z != "" ? " | " : "") + _z
+
+if lvl_alerts and not lvl_far and not na(lvl_prevClose) and lvl_parse_bar != bar_index
     // Pivot alert — single level, no loop issue
     if lvl_alert_ip and not na(lvl_ipLevel)
-        bool pvt_up = lvl_prevClose <= lvl_ipLevel and close > lvl_ipLevel
-        bool pvt_dn = lvl_prevClose >= lvl_ipLevel and close < lvl_ipLevel
-        if pvt_up
-            f_alert_bar(_sym_tag + "Pivot Cross Up @ " + f_fmt_price(lvl_ipLevel) + " | close " + f_fmt_price(close))
-        if pvt_dn
-            f_alert_bar(_sym_tag + "Pivot Cross Down @ " + f_fmt_price(lvl_ipLevel) + " | close " + f_fmt_price(close))
+        string pvt_msg = f_level_events("Pivot", lvl_ipLevel)
+        if str.length(pvt_msg) > 0
+            f_alert_bar(_sym_tag + pvt_msg + " | close " + f_fmt_price(close))
     
-    // Resistance alerts — collect Cross Up/Down for all levels, fire ONE aggregated alert
+    // Resistance alerts — collect Cross Up/Down (and Zone Entry) for all levels, fire ONE aggregated alert
     if lvl_alert_bull and array.size(lvl_bullLevels) > 0
         string bull_msg = ""
         for i = 0 to array.size(lvl_bullLevels) - 1
-            level = array.get(lvl_bullLevels, i)
-            levelName = "RES" + str.tostring(i + 1)
-            if lvl_prevClose <= level and close > level
-                bull_msg := bull_msg + (str.length(bull_msg) > 0 ? " | " : "") + levelName + " Cross Up @ " + f_fmt_price(level)
-            else if lvl_prevClose >= level and close < level
-                bull_msg := bull_msg + (str.length(bull_msg) > 0 ? " | " : "") + levelName + " Cross Down @ " + f_fmt_price(level)
+            string bull_ev = f_level_events("RES" + str.tostring(i + 1), array.get(lvl_bullLevels, i))
+            bull_msg := bull_msg + (str.length(bull_msg) > 0 and str.length(bull_ev) > 0 ? " | " : "") + bull_ev
         if str.length(bull_msg) > 0
             f_alert_bar(_sym_tag + bull_msg + " | close " + f_fmt_price(close))
     
-    // Support alerts — collect Cross Up/Down for all levels, fire ONE aggregated alert
+    // Support alerts — collect Cross Up/Down (and Zone Entry) for all levels, fire ONE aggregated alert
     if lvl_alert_bear and array.size(lvl_bearLevels) > 0
         string bear_msg = ""
         for i = 0 to array.size(lvl_bearLevels) - 1
-            level = array.get(lvl_bearLevels, i)
-            levelName = "SUPP" + str.tostring(i + 1)
-            if lvl_prevClose <= level and close > level
-                bear_msg := bear_msg + (str.length(bear_msg) > 0 ? " | " : "") + levelName + " Cross Up @ " + f_fmt_price(level)
-            else if lvl_prevClose >= level and close < level
-                bear_msg := bear_msg + (str.length(bear_msg) > 0 ? " | " : "") + levelName + " Cross Down @ " + f_fmt_price(level)
+            string bear_ev = f_level_events("SUPP" + str.tostring(i + 1), array.get(lvl_bearLevels, i))
+            bear_msg := bear_msg + (str.length(bear_msg) > 0 and str.length(bear_ev) > 0 ? " | " : "") + bear_ev
         if str.length(bear_msg) > 0
             f_alert_bar(_sym_tag + bear_msg + " | close " + f_fmt_price(close))
 
 lvl_prevClose := close
+
+// The levels notice at the bottom of the chart, where NinjaTrader shows it: why the pasted levels were rejected,
+// or STALE LEVELS when their date is before the chart's trading date (from 17:00 CT the next day's; a later date
+// is normal: the 4:45 PM publish carries the next trading date).
+var table lvl_notice = table.new(position.bottom_center, 1, 1)
+if barstate.islast
+    int lvl_td_t = hour(time, u_tz) >= 17 ? timestamp(u_tz, year(time, u_tz), month(time, u_tz), dayofmonth(time, u_tz) + 1, 12, 0) : time
+    int lvl_td = year(lvl_td_t, u_tz) * 10000 + month(lvl_td_t, u_tz) * 100 + dayofmonth(lvl_td_t, u_tz)
+    string lvl_why = lvl_error != "" ? lvl_error : lvl_far ? "Pivot " + str.tostring(lvl_ipLevel) + " is more than 20% from the chart price " + str.tostring(close) + "; these look like another symbol's levels." : ""
+    string lvl_msg = lvl_why != "" ? "Pasted levels rejected; no daily levels loaded. " + lvl_why : not na(lvl_date) and lvl_date < lvl_td ? "STALE LEVELS: levels date " + f_lvl_ymd_str(lvl_date) + "; chart trading date " + f_lvl_ymd_str(lvl_td) + "." : ""
+    table.cell(lvl_notice, 0, 0, lvl_msg, text_color=#ffc66b, text_size=size.normal, text_halign=text.align_left, bgcolor=lvl_msg == "" ? color(na) : color.new(color.black, 20))
 
 // ==========================================
 // --- MODULE 6: PREVIOUS MONTH VAH/VAL ---
@@ -2629,7 +2684,7 @@ bool pb_sess_start = pb_in_session and not pb_in_session[1]
 var string pb_pivot_bias = "---"
 var color pb_pivot_col = color.gray
 
-if pb_in_session and not na(lvl_ipLevel)
+if pb_in_session and not na(lvl_ipLevel) and not lvl_far
     float pvt_zone = pb_atr * 0.005
     if close > lvl_ipLevel + pvt_zone
         pb_pivot_bias := "BULLISH"
