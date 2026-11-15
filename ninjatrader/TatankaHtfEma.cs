@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Tatanka Trading LLC.
 // This Source Code Form is subject to the Mozilla Public License, v. 2.0.
 // If a copy of the MPL was not distributed with this file, obtain one at https://mozilla.org/MPL/2.0/.
-// Tatanka 1hr 21 EMA (HTF EMA) v1.0.0 for NinjaTrader 8 - tatankatrading.com
+// Tatanka 1hr 21 EMA (HTF EMA) v1.0.1 for NinjaTrader 8 - tatankatrading.com
 
 #region Using declarations
 using System;
@@ -31,8 +31,13 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private EMA smoothEmaInd;
 		private int scaledLen;
 		private double alpha;
-		private double lastClosedHtfEma;
+		private double lastClosedHtfEma;	// the EMA through the last closed source bar
 		private bool htfEmaReady;
+		private double formingHtfEma;		// the source bar still forming: its EMA so far and its close time (MinValue: none)
+		private DateTime formingHtfClose;
+		private bool formingHtfReady;
+		private bool barsTimeStamped;		// chart and source bars are Second or Minute bars, stamped with their close
+		private double chartPeriodSec;		// a chart bar's length: it opened no earlier than this before its close
 
 		protected override void OnStateChange()
 		{
@@ -68,6 +73,11 @@ namespace NinjaTrader.NinjaScript.Indicators
 				alpha				= 2.0 / (EmaLength + 1.0);
 				lastClosedHtfEma	= double.NaN;
 				htfEmaReady			= false;
+				formingHtfEma		= double.NaN;
+				formingHtfClose		= DateTime.MinValue;
+				formingHtfReady		= false;
+				barsTimeStamped		= IsIntraday(BarsPeriod.BarsPeriodType) && IsIntraday(HtfPeriodType);
+				chartPeriodSec		= GetPeriodSeconds(BarsPeriod.BarsPeriodType, BarsPeriod.Value);
 
 				htfEmaInd			= EMA(BarsArray[1], EmaLength);
 				scaledLen			= GetScaledLength();
@@ -82,16 +92,41 @@ namespace NinjaTrader.NinjaScript.Indicators
 
 			if (BarsInProgress == 1)
 			{
-				if (CurrentBars[1] >= EmaLength - 1)
+				// htfEmaInd[0] is the source bar being built. It has closed only when this runs at its close: always with
+				// Calculate.OnBarClose; otherwise when NinjaTrader runs a historical bar, but not with Tick Replay, and not
+				// the last bar loaded, which can still be forming. Everywhere else (realtime, Tick Replay, that last bar)
+				// this runs on the forming bar's price changes and the last closed source bar is [1], so Exact holds still
+				// while a source bar forms, as it does after a reload.
+				bool atClose = Calculate == Calculate.OnBarClose
+					|| (State == State.Historical && IsTickReplays[1] != true && CurrentBars[1] < BarsArray[1].Count - 1);
+				int closedAgo = atClose ? 0 : 1;
+				if (CurrentBars[1] - closedAgo >= EmaLength - 1)
 				{
-					lastClosedHtfEma = htfEmaInd[0];
+					lastClosedHtfEma = htfEmaInd[closedAgo];
 					htfEmaReady = true;
 				}
+				formingHtfClose = atClose ? DateTime.MinValue : Times[1][0];
+				formingHtfEma = htfEmaInd[0];
+				formingHtfReady = CurrentBars[1] >= EmaLength - 1;
 				return;
 			}
 
 			if (BarsInProgress != 0)
 				return;
+
+			// The tick that opens the next source bar can reach the chart series first. A chart bar that opened at or
+			// after the forming source bar's close comes after that bar: it has closed, and its EMA is the one it ended on.
+			// It opened no earlier than one period before its own close, nor before the chart bar before it closed.
+			if (barsTimeStamped && formingHtfClose != DateTime.MinValue
+				&& (Times[0][0].AddSeconds(-chartPeriodSec) >= formingHtfClose || (CurrentBars[0] > 0 && Times[0][1] >= formingHtfClose)))
+			{
+				if (formingHtfReady)
+				{
+					lastClosedHtfEma = formingHtfEma;
+					htfEmaReady = true;
+				}
+				formingHtfClose = DateTime.MinValue;
+			}
 
 			double plotVal = double.NaN;
 
@@ -125,6 +160,11 @@ namespace NinjaTrader.NinjaScript.Indicators
 
 			int scaled = (int)Math.Round(EmaLength * (htfSec / chartSec));
 			return Math.Max(1, scaled);
+		}
+
+		private static bool IsIntraday(BarsPeriodType type)
+		{
+			return type == BarsPeriodType.Second || type == BarsPeriodType.Minute;
 		}
 
 		private static double GetPeriodSeconds(BarsPeriodType type, int value)
@@ -171,7 +211,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 		public int EmaLength { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Mode", Description = "LiveHTF = developing HTF EMA. ExactHTF = last closed HTF EMA. SmoothScaled = chart-TF EMA with scaled length.", Order = 4, GroupName = "Parameters")]
+		[Display(Name = "Mode", Description = "LiveHTF = the developing source EMA: one EMA step from the last closed source bar's EMA at the chart's price. ExactHTF = the EMA through the last closed source bar: it steps once per source bar, at the first chart bar after that bar closes. SmoothScaled = chart-TF EMA with scaled length.", Order = 4, GroupName = "Parameters")]
 		public TatankaHtfEmaMode Mode { get; set; }
 		#endregion
 	}
