@@ -1,3 +1,7 @@
+// Tatanka TPO Profile v1.1.0 for TradingView - tatankatrading.com
+// v1.1.0 follows the NinjaTrader 8 TPO Profile v1.1.0 (ninjatrader/TatankaTpoProfile.cs): a bar belongs to the session
+// by its close time, letters count from the session open, rows are whole row heights, each day keeps its own row
+// height (from the last closed day's ATR), NinjaTrader's defaults, Extend POC, and Use Instrument Hours.
 //@version=6
 indicator("TPO Profile", overlay=true, max_boxes_count=500, max_lines_count=500, max_polylines_count=100)
 // -----------------------------------------------------------------------------
@@ -7,388 +11,445 @@ grp_sess = "Session"
 grp_viz  = "Visuals"
 grp_hist = "History"
 // Session Logic
-use_sess = input.bool(true, "Filter by Time? (RTH Only)", group=grp_sess)
-sess_str = input.session("0830-1500", "Session Time", group=grp_sess)
-tz_disp  = input.string("America/Chicago", "Timezone", options=["America/Chicago", "America/New_York", "UTC", "Europe/London"], group=grp_sess)
+use_sess = input.bool(true, "Filter by Time? (RTH Only)", group=grp_sess,
+     tooltip="On: each day's profile covers Session Time. Off: each of the chart's trading sessions (17:00-16:00 CT on CME futures).")
+sess_str = input.session("0830-1500", "Session Time", group=grp_sess,
+     tooltip="In the Timezone below, written for ES's regular hours: 0830-1500 on Chicago time, 0930-1600 on New York. A bar belongs to the session by its close time, as NinjaTrader stamps bars: on a 1-minute chart the 08:30-08:31 bar is the first and the 14:59-15:00 bar the last.")
+tz_disp  = input.string("America/Chicago", "Timezone", options=["America/Chicago", "America/New_York", "UTC", "Europe/London"], group=grp_sess,
+     tooltip="The time zone Session Time is written in (NinjaTrader uses your chart's time zone).")
 // TPO Calculation
-blk_min  = input.int(30, "Block Size (Minutes)", minval=5, group=grp_sess)
-auto_row = input.bool(true, "Auto Row Height", group=grp_sess, tooltip="Automatically sizes rows based on recent daily range. Targets ~80 rows per session.")
-tgt_rows = input.int(80, "Target Rows Per Day (Auto)", minval=15, maxval=100, group=grp_sess, tooltip="Only used when Auto Row Height is on. More rows = finer detail but uses more boxes. Decrease if you can't see all the boxes")
-row_mult = input.float(8.0, "Row Height (Ticks, Manual)", minval=1.0, step=0.5, group=grp_sess, tooltip="Only used when Auto Row Height is off.")
+blk_min  = input.int(30, "Block Size (Minutes)", minval=5, maxval=240, group=grp_sess)
+auto_row = input.bool(true, "Auto Row Height", group=grp_sess, tooltip="Sizes each day's rows from the last closed day's daily ATR(10), to about Target Rows Per Day.")
+tgt_rows = input.int(80, "Target Rows Per Day (Auto)", minval=15, maxval=100, group=grp_sess, tooltip="Only used when Auto Row Height is on. More rows = finer detail but uses more boxes.")
+row_mult = input.int(8, "Row Height (Ticks, Manual)", minval=1, maxval=100, group=grp_sess, tooltip="Used when Auto Row Height is off, and on symbols with fewer than 11 daily bars.")
 // History
-box_days  = input.int(2, "Days with Letter Detail", minval=1, maxval=5, group=grp_hist,
-     tooltip="This many recent days get individual letter boxes. Older days become polyline outlines. Keep low (1-3) to stay within TradingView's 500 box limit.")
+box_days  = input.int(3, "Days with Letter Detail", minval=1, maxval=5, group=grp_hist,
+     tooltip="This many recent days get individual letter boxes. Older days become polyline outlines. TradingView draws at most 500 boxes: newest first (after the developing day, when shown), a day whose boxes don't fit is drawn as an outline instead, and so are the older ones, also with Show Polyline Outlines off. A developing day that needs more than 500 boxes is drawn as an outline too, and these days keep the boxes (likelier with Filter by Time off, a small Block Size or many Target Rows).")
 show_poly = input.bool(true, "Show Polyline Outlines (Older Days)", group=grp_hist)
 poly_days = input.int(15, "Max Polyline Days", minval=1, maxval=50, group=grp_hist,
      tooltip="Maximum number of older sessions to draw as polyline outlines.")
 // Visuals
-bg_trans  = input.int(75, "Box Transparency (0-100)", minval=0, maxval=100, group=grp_viz)
-c_start   = input.color(color.blue, "Start Color (Open)", group=grp_viz)
-c_end     = input.color(color.fuchsia, "End Color (Close)", group=grp_viz)
-txt_col   = input.color(color.new(color.white, 20), "Text Color", group=grp_viz)
-c_poc     = input.color(color.new(color.yellow, 0), "POC Color", group=grp_viz)
-c_poly    = input.color(color.new(color.gray, 40), "Polyline Fill Color", group=grp_viz)
+bg_trans  = input.int(0, "Box Transparency (0-100)", minval=0, maxval=100, group=grp_viz)
+c_start   = input.color(#0000FF, "Start Color (Open)", group=grp_viz)
+c_end     = input.color(#FF00FF, "End Color (Close)", group=grp_viz)
+txt_col   = input.color(color.new(#FFFFFF, 10), "Text Color", group=grp_viz)
+c_poc     = input.color(#FFFF00, "POC Color", group=grp_viz)
+c_poly    = input.color(color.new(#808080, 69), "Polyline Fill Color", group=grp_viz, tooltip="The outline itself is this color at 29% transparency.")
 x_offset  = input.int(0, "X Offset (Bars)", group=grp_viz,
      tooltip="Positive = shift right, Negative = shift left. Moves the whole TPO profile on the time axis.")
-show_live = input.bool(true, "Show Developing (Current Day)", group=grp_viz,
-     tooltip="Turn off to hide the live/current session TPO so it doesn't cover today's candles. Previous days stay visible.")
+show_live = input.bool(false, "Show Developing (Current Day)", group=grp_viz,
+     tooltip="Draws the live/current session TPO. Off by default so it doesn't cover today's candles. Previous days stay visible.")
 show_va   = input.bool(false, "Show Value Area (VAH/VAL)", group=grp_viz,
      tooltip="Draws Value Area High and Value Area Low lines (≈70% of total TPO volume).")
-c_va      = input.color(color.new(color.teal, 0), "Value Area Color", group=grp_viz)
+c_va      = input.color(#008080, "Value Area Color", group=grp_viz)
+// v1.1.0 settings, declared after the others so charts that already have the script keep their settings
+use_ih    = input.bool(true, "Use Instrument Hours", group=grp_sess,
+     tooltip="Session Time is written for ES's regular hours (08:30-15:00 CT) in the Timezone above. On another futures market it moves to that market's own (GC 07:20-12:30 CT, CL 08:00-13:30 CT): a time nearer the open moves with the open, one nearer the close with the close, and a window either side of 11:45 whose ends would meet or cross moves as a whole. 0830-1500 runs 0720-1230 on GC; on New York time 0930-1600 runs 0820-1330. ES, NQ, YM and RTY don't change. Off: as typed on every market.")
+ext_poc   = input.bool(false, "Extend POC Through Next RTH Session", group=grp_viz,
+     tooltip="Carries each day's POC line through the next session; the latest day's runs to the last bar.")
 // -----------------------------------------------------------------------------
 // 2. TYPES & HELPERS
 // -----------------------------------------------------------------------------
-type ProfileData
-    int           bar_start
-    int           time_start
-    array<float>  prices
-    array<int>    counts
-    float         poc_price
-    int           max_count
-    array<int>    letter_indices
-    array<int>    letter_rows
-    int           total_letters
+const int    MAX_BOXES = 500
+const string LETTERS   = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+const string CT        = "America/Chicago"
 type TimeList
     array<int> values
+// A day's profile (NinjaTrader's SavedProfile): rows keyed by a whole number of row heights, round(price / row
+// height), so one price level is one row on any market.
+type ProfileData
+    int        time_start     // open time of the session's first bar (NinjaTrader's TimeStart is its close stamp)
+    int        time_end       // open time of its last bar (TimeEnd)
+    float      step           // the day's own row height (TickStep)
+    array<int> keys           // row keys, ascending
+    array<int> counts         // letters per row
+    array<int> letters        // every row's letters in time order, row after row
+    int        poc_key
+    int        max_count
+    int        total_letters  // the boxes it needs
+// The drawings of the saved days, or of the developing day.
+type Drawn
+    array<box>      boxes
+    array<line>     lines
+    array<polyline> polys
+    line            poc       // the latest saved day's POC line (Extend POC: it follows the last bar)
+    int             poc_base  // that line's end without the extension
+    int             seq       // saved_seq when the saved days were drawn
+    int             box_count
+    int             reserve   // the developing day's boxes the saved days were drawn beside
 get_letter(int index) =>
-    string ltrs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-    if index >= 0 and index < str.length(ltrs)
-        str.substring(ltrs, index, index + 1)
-    else
-        "?"
-// Auto-scale: get daily ATR, derive tick multiplier so we get ~target rows
-daily_atr  = request.security(syminfo.tickerid, "D", ta.atr(10))
-auto_mult  = math.max(math.round(daily_atr / tgt_rows / syminfo.mintick), 1.0)
-eff_mult   = auto_row ? auto_mult : row_mult
-tick_s     = syminfo.mintick * eff_mult
-round_price(float p) => math.round(p / tick_s) * tick_s
-// Column width in ms: each TPO column = 1 chart bar wide (matches original bar_index spacing)
-COL_MS = int(timeframe.in_seconds(timeframe.period)) * 1000
+    index >= 0 and index < str.length(LETTERS) ? str.substring(LETTERS, index, index + 1) : "?"
+// Rounds half away from zero, as NinjaTrader's Math.Round(x, MidpointRounding.AwayFromZero) (math.round rounds ties up)
+round_away(float x) =>
+    x >= 0 ? int(math.floor(x + 0.5)) : -int(math.floor(-x + 0.5))
+mod1440(int m) =>
+    ((m % 1440) + 1440) % 1440
+// NinjaTrader 8's ATR(10), evaluated on the daily bars: over the days loaded until there are 10
+nt_atr(simple int n) =>
+    var float v = na
+    float tr = bar_index == 0 ? high - low : math.max(math.abs(low - close[1]), math.max(high - low, math.abs(high - close[1])))
+    int k = math.min(bar_index + 1, n)
+    v := bar_index == 0 ? high - low : ((k - 1) * v + tr) / k
+    v
+// Auto-scale from the last CLOSED day's ATR and that day's index, the same on historical and live bars (NinjaTrader's
+// Day series: the developing day isn't closed)
+[daily_atr, daily_idx] = request.security(syminfo.tickerid, "D", [nt_atr(10)[1], bar_index[1]], lookahead = barmerge.lookahead_on)
+// The row height a session starts with (NinjaTrader GetTickStep): the manual one when Auto Row Height is off or the
+// symbol has fewer than 11 daily bars (the daily series here is the symbol's whole daily history, not only the days on
+// the chart as NinjaTrader's Day series is)
+row_step() =>
+    float tick = syminfo.mintick > 0 ? syminfo.mintick : 0.01
+    float mult = row_mult
+    if auto_row and not na(daily_atr) and not na(daily_idx) and daily_idx >= 10 and daily_atr > 0
+        mult := math.max(round_away(daily_atr / tgt_rows / tick), 1)
+    tick * math.max(mult, 1)
+// Column width in ms: each TPO column = 1 chart bar wide (NinjaTrader's bar seconds; 60 on tick, range and other bars)
+int col_sec = timeframe.isseconds ? timeframe.multiplier : timeframe.isminutes ? timeframe.multiplier * 60 :
+     timeframe.isdaily ? timeframe.multiplier * 86400 : timeframe.isweekly ? timeframe.multiplier * 604800 : 60
+COL_MS = col_sec * 1000
 offset_ms = x_offset * COL_MS
-
-// Calculate Value Area High / Low (standard 70% expansion from POC)
-get_value_area(array<float> prices, array<int> counts, float poc_price) =>
-    float vah = poc_price
-    float val = poc_price
-    int sz = array.size(prices)
-    if sz > 0
-        int total = 0
-        for i = 0 to sz - 1
-            total += array.get(counts, i)
-        int target = int(math.round(total * 0.70))
-        // Find POC index
-        int poc_idx = 0
-        for i = 0 to sz - 1
-            if array.get(prices, i) == poc_price
-                poc_idx := i
-                break
-        int cum = array.get(counts, poc_idx)
-        int low_idx = poc_idx
-        int high_idx = poc_idx
-        while cum < target and (low_idx > 0 or high_idx < sz - 1)
-            int next_low  = low_idx > 0 ? array.get(counts, low_idx - 1) : 0
-            int next_high = high_idx < sz - 1 ? array.get(counts, high_idx + 1) : 0
-            if next_high > next_low
-                high_idx += 1
-                cum += next_high
-            else if next_low > 0
-                low_idx -= 1
-                cum += next_low
-            else if next_high > 0
-                high_idx += 1
-                cum += next_high
-            else
-                break
-        vah := array.get(prices, high_idx)
-        val := array.get(prices, low_idx)
-    [vah, val]
+// Calculate Value Area High / Low (standard 70% expansion from POC; NinjaTrader GetValueArea): [VAH key, VAL key]
+get_value_area(ProfileData prof) =>
+    int sz = array.size(prof.keys)
+    int poc_idx = 0
+    for [i, k] in prof.keys
+        if k == prof.poc_key
+            poc_idx := i
+    int target = round_away(prof.total_letters * 0.70)
+    int cum = array.get(prof.counts, poc_idx)
+    int low_idx = poc_idx
+    int high_idx = poc_idx
+    while cum < target and (low_idx > 0 or high_idx < sz - 1)
+        int next_low  = low_idx > 0 ? array.get(prof.counts, low_idx - 1) : 0
+        int next_high = high_idx < sz - 1 ? array.get(prof.counts, high_idx + 1) : 0
+        if next_high > next_low
+            high_idx += 1
+            cum += next_high
+        else if next_low > 0
+            low_idx -= 1
+            cum += next_low
+        else if next_high > 0
+            high_idx += 1
+            cum += next_high
+        else
+            break
+    [array.get(prof.keys, high_idx), array.get(prof.keys, low_idx)]
 // -----------------------------------------------------------------------------
-// 3. STATE
+// 3. SESSION AND INSTRUMENT HOURS
 // -----------------------------------------------------------------------------
-var tpo_rows = map.new<float, TimeList>()
+// HHmm (or Hmm) as minutes of the day, -1 if it isn't one (NinjaTrader TryParseHhmm)
+parse_hhmm(string raw) =>
+    string t = str.length(raw) == 3 ? "0" + raw : raw
+    int m = -1
+    if str.length(t) == 4
+        float hh = str.tonumber(str.substring(t, 0, 2))
+        float mm = str.tonumber(str.substring(t, 2, 4))
+        if not na(hh) and not na(mm) and hh >= 0 and hh <= 23 and mm >= 0 and mm <= 59 and hh == math.floor(hh) and mm == math.floor(mm)
+            m := int(hh) * 60 + int(mm)
+    m
+// HHmm-HHmm (any ":days" TradingView adds is ignored, as NinjaTrader has none): [ok, start, end] in minutes; not ok:
+// 08:30-15:00 for the session open, and no filter (NinjaTrader ParseSession, IsInSession)
+parse_session(string s) =>
+    int colon = str.pos(s, ":")
+    string core = na(colon) ? s : str.substring(s, 0, colon)
+    array<string> parts = str.split(core, "-")
+    int a = array.size(parts) == 2 ? parse_hhmm(array.get(parts, 0)) : -1
+    int b = array.size(parts) == 2 ? parse_hhmm(array.get(parts, 1)) : -1
+    bool ok = a >= 0 and b >= 0
+    [ok, ok ? a : 510, ok ? b : 900]
+// Each market's regular hours (CT minutes of the day) by root, micros with their parent's: the Tatanka AMT Toolkit's
+// table (v1.2.4), as NinjaTrader's InstrumentHours. A root not listed has ES's hours (08:30-15:00).
+instrument_hours(string r) =>
+    int o = 510
+    int c = 900
+    if r == "CL" or r == "MCL" or r == "QM" or r == "NG" or r == "RB" or r == "HO"
+        o := 480
+        c := 810
+    else if r == "GC" or r == "MGC"
+        o := 440
+        c := 750
+    else if r == "SI" or r == "SIL"
+        o := 445
+        c := 745
+    else if r == "HG" or r == "MHG"
+        o := 430
+        c := 720
+    else if r == "PL"
+        o := 440
+        c := 725
+    else if r == "PA"
+        o := 450
+        c := 720
+    else if r == "ZT" or r == "ZF" or r == "ZN" or r == "TN" or r == "ZB" or r == "UB" or r == "SR3" or r == "6E" or r == "M6E" or r == "6B" or r == "6J" or r == "6A" or r == "6C" or r == "6S" or r == "6N" or r == "6M"
+        o := 440
+        c := 840
+    [o, c]
+// A CT time written for ES's hours at the same place in the market's (NinjaTrader InstrumentHours.Move): one nearer
+// the open moves with the open, one nearer the close with the close; the overnight (before 07:00, from 16:00) stays.
+move_time(int m, int o, int c) =>
+    m < 420 or m >= 960 ? m : m + (math.abs(m - 510) <= math.abs(m - 900) ? o - 510 : c - 900)
+// A window moved as a whole (NinjaTrader InstrumentHours.MoveWindow): each end on its own, unless that changes the
+// window's order; then both move as its middle does, keeping its length (11:00-12:00 is 10:30-11:30 on CL).
+move_window(int a, int b, int o, int c) =>
+    int x = move_time(a, o, c)
+    int y = move_time(b, o, c)
+    bool same_order = (a < b and x < y) or (not (a < b) and not (x < y))
+    int ra = x
+    int rb = y
+    if not (a == b or (same_order and x != y))
+        int mid = (a + int(math.floor(mod1440(b - a) / 2))) % 1440
+        int d = move_time(mid, o, c) - mid
+        ra := mod1440(a + d)
+        rb := mod1440(b + d)
+    [ra, rb]
+[sess_ok, sess_a, sess_b] = parse_session(sess_str)
+// Futures only: a stock's ticker can be the same as a futures root (CL, PL, NG)
+[ih_open, ih_close] = instrument_hours(syminfo.type == "futures" ? str.upper(syminfo.root) : "")
+bool ih_moves = use_ih and sess_ok and (ih_open != 510 or ih_close != 900)
+// The Session Time a bar closing at t runs on, [start, end] in minutes of the day in the Timezone (NinjaTrader
+// SessionAt, RunSessionTime): with Use Instrument Hours, moved in Central time at t's offset from it.
+session_at(int t) =>
+    int a = sess_a
+    int b = sess_b
+    if ih_moves
+        int off = mod1440(hour(t, tz_disp) * 60 + minute(t, tz_disp) - hour(t, CT) * 60 - minute(t, CT))
+        [ma, mb] = move_window(mod1440(a - off), mod1440(b - off), ih_open, ih_close)
+        a := mod1440(ma + off)
+        b := mod1440(mb + off)
+    [a, b]
+// -----------------------------------------------------------------------------
+// 4. STATE
+// -----------------------------------------------------------------------------
+var tpo_rows = map.new<int, TimeList>()
 var array<ProfileData> saved_profiles = array.new<ProfileData>()
-bool time_ok        = not use_sess or not na(time(timeframe.period, sess_str, tz_disp))
-bool new_sess_start = time_ok and not time_ok[1]
-bool sess_finished  = not time_ok and time_ok[1]
-int  day_now        = dayofmonth(time, tz_disp)
-bool new_day        = day_now != day_now[1]
-bool reset_trig     = use_sess ? new_sess_start : new_day
-bool save_trig      = use_sess ? sess_finished : new_day
-var int start_t = 0
-var int start_b = 0
-var box[]  dev_boxes  = array.new<box>()
-var line[] dev_lines  = array.new<line>()
+var int   saved_seq  = 0       // days saved so far (saved_profiles keeps only the ones that can be drawn)
+var bool  has_live   = false
+var bool  live_in    = false   // NinjaTrader's liveInSession
+var int   sess_open  = na      // the session's open, for the letters (sessionStartTime)
+var int   start_t    = na      // open time of its first bar (drawStartTime)
+var int   last_t     = na      // open time of its last bar so far (lastSessBarTime)
+var float live_step  = na      // its row height, kept for the whole session
+// NinjaTrader stamps bars with their CLOSE time: the session is (start, end] on the close, so the 08:30 bar (pre-open)
+// is out and the 15:00 bar (the last RTH bar) is in, and a bar straddling a boundary counts by where it closes.
+int   t_close = na(time_close) ? time : time_close
+[s_a, s_b] = session_at(t_close)
+float now_m   = hour(t_close, tz_disp) * 60 + minute(t_close, tz_disp) + second(t_close, tz_disp) / 60.0
+bool  in_win  = not sess_ok or (s_a <= s_b ? now_m > s_a and now_m <= s_b : now_m > s_a or now_m <= s_b)
+// The open of the window this bar is in (NinjaTrader GetSessionOpen): its date's start, the day before for the
+// after-midnight part of a window through midnight
+int   day0    = timestamp(tz_disp, year(t_close, tz_disp), month(t_close, tz_disp), dayofmonth(t_close, tz_disp), 0, 0)
+int   day_ref = s_a > s_b and now_m <= s_b ? day0 - 43200000 : day0
+int   win_open = timestamp(tz_disp, year(day_ref, tz_disp), month(day_ref, tz_disp), dayofmonth(day_ref, tz_disp), int(math.floor(s_a / 60)), s_a % 60)
+// Filter by Time off: the chart's trading session (NinjaTrader's trading hours template) and its open
+int   day_open = time("D")
+int   tmpl_open = na(day_open) or day_open > time ? time : day_open
+bool  time_ok  = use_sess ? in_win : true
+// A new session when the window's open changes, so RTH-only charts and data holes, with no bar outside the window
+// between two sessions, still start a new day
+bool  new_sess = time_ok and (not has_live or (use_sess ? win_open != sess_open : session.isfirstbar))
 // -----------------------------------------------------------------------------
-// 4. SAVE PROFILE DATA
+// 5. SAVE PROFILE DATA
 // -----------------------------------------------------------------------------
-// POC tie rule: the row with the most TPOs. On a tie, the tied row nearest the middle of the
-// profile's range (Market Profile convention), and the lower one if two are equally close.
-// prices must be sorted ascending; rows with a zero count are ignored.
-pick_poc(array<float> prices, array<int> counts, int max_cnt) =>
-    float lo = na
-    float hi = na
-    for i = 0 to array.size(prices) - 1
-        if array.get(counts, i) > 0
-            lo := na(lo) ? array.get(prices, i) : lo
-            hi := array.get(prices, i)
-    float mid = (lo + hi) / 2.0
-    float poc = na
-    float best_d = na
-    for i = 0 to array.size(prices) - 1
-        if array.get(counts, i) == max_cnt
-            float d = math.abs(array.get(prices, i) - mid)
-            if na(best_d) or d < best_d - 1e-9
-                best_d := d
-                poc := array.get(prices, i)
-    poc
-save_profile() =>
-    array<float> price_keys = map.keys(tpo_rows)
-    if array.size(price_keys) > 0
-        float max_len = 0
-        float poc_p   = 0.0
-        for i = 0 to array.size(price_keys) - 1
-            float p = array.get(price_keys, i)
-            TimeList obj = map.get(tpo_rows, p)
-            int cnt = array.size(obj.values)
-            if cnt > max_len
-                max_len := cnt
-        array.sort(price_keys)
-        array<int>   row_counts     = array.new<int>()
-        array<float> row_prices     = array.new<float>()
-        array<int>   all_letter_idx = array.new<int>()
-        array<int>   all_letter_row = array.new<int>()
-        int          total_let      = 0
-        for i = 0 to array.size(price_keys) - 1
-            float p = array.get(price_keys, i)
-            TimeList obj = map.get(tpo_rows, p)
-            array<int> times = obj.values
-            int cnt = array.size(times)
-            if cnt > 0
-                int row_idx = array.size(row_prices)
-                array.push(row_prices, p)
-                array.push(row_counts, cnt)
-                for j = 0 to cnt - 1
-                    array.push(all_letter_idx, array.get(times, j))
-                    array.push(all_letter_row, row_idx)
-                    total_let += 1
-        poc_p := pick_poc(row_prices, row_counts, int(max_len))
-        ProfileData prof = ProfileData.new(
-             start_b, start_t, row_prices, row_counts, poc_p, int(max_len),
-             all_letter_idx, all_letter_row, total_let)
-        array.push(saved_profiles, prof)
+// A profile from the rows (NinjaTrader BuildProfileFromMap). POC tie rule: the row with the most TPOs. On a tie, the
+// tied row nearest the middle of the profile's range (Market Profile convention), and the lower one if two are
+// equally close.
+build_profile(map<int, TimeList> rows, int t_start, int t_end, float step) =>
+    ProfileData prof = na
+    if map.size(rows) > 0
+        array<int> keys = map.keys(rows)
+        array.sort(keys)
+        array<int> row_counts = array.new<int>()
+        array<int> all_letters = array.new<int>()
+        int max_len = 0
+        for k in keys
+            array<int> times = map.get(rows, k).values
+            array.push(row_counts, array.size(times))
+            max_len := math.max(max_len, array.size(times))
+            for t_idx in times
+                array.push(all_letters, t_idx)
+        float mid = (array.first(keys) + array.last(keys)) / 2.0
+        int poc = array.first(keys)
+        float best_d = na
+        for [i, k] in keys
+            if array.get(row_counts, i) == max_len
+                float d = math.abs(k - mid)
+                if na(best_d) or d < best_d - 1e-9
+                    best_d := d
+                    poc := k
+        prof := ProfileData.new(t_start, t_end, step, keys, row_counts, all_letters, poc, max_len, array.size(all_letters))
+    prof
 // -----------------------------------------------------------------------------
-// 5. DRAWING FUNCTIONS
+// 6. DRAWING FUNCTIONS
 // -----------------------------------------------------------------------------
-// Individual letter boxes — time-based, each column = 1 chart bar wide
-draw_letter_boxes(ProfileData prof) =>
+// Individual letter boxes (NinjaTrader DrawLetterProfile) — time-based, each column = 1 chart bar wide, the POC row
+// outlined, the POC line solid and 2 wide, the value area dashed. ext: the Extend POC end (na: none). cap: the most
+// boxes it may draw. Returns the POC line.
+draw_letter_boxes(ProfileData prof, int ext, int cap, Drawn d) =>
+    float half = prof.step / 2
+    color g_start = color.new(c_start, bg_trans)
+    color g_end   = color.new(c_end, bg_trans)
+    int letter_ptr = 0
     int drawn = 0
-    int sz = array.size(prof.prices)
-    int total_periods = 20
-    if sz > 0 and prof.total_letters > 0
-        int letter_ptr = 0
-        for i = 0 to sz - 1
-            int cnt = array.get(prof.counts, i)
-            float p = array.get(prof.prices, i)
-            for j = 0 to cnt - 1
-                if drawn >= 480
-                    break
-                if letter_ptr < prof.total_letters
-                    int t_idx = array.get(prof.letter_indices, letter_ptr)
-                    string let = get_letter(t_idx)
-                    color g_start = color.new(c_start, bg_trans)
-                    color g_end   = color.new(c_end, bg_trans)
-                    color bg = color.from_gradient(t_idx, 0, total_periods, g_start, g_end)
-                    color border = na
-                    if p == prof.poc_price
-                        border := c_poc
-                    int t_left  = prof.time_start + j * COL_MS + offset_ms
-                    int t_right = prof.time_start + (j + 1) * COL_MS + offset_ms
-                    box.new(t_left, p + tick_s / 2, t_right, p - tick_s / 2,
-                         xloc         = xloc.bar_time,
-                         border_color = border,
-                         bgcolor      = bg,
-                         text         = let,
-                         text_color   = txt_col,
-                         text_size    = size.auto)
-                    drawn += 1
-                    letter_ptr += 1
-        // POC line
-        if drawn < 498
-            int poc_end = prof.time_start + (prof.max_count + 5) * COL_MS + offset_ms
-            line.new(prof.time_start + offset_ms, prof.poc_price,
-                 poc_end, prof.poc_price,
-                 xloc = xloc.bar_time,
-                 color = c_poc, width = 2)
-            // Value Area lines
-            if show_va
-                [vah, val] = get_value_area(prof.prices, prof.counts, prof.poc_price)
-                line.new(prof.time_start + offset_ms, vah, poc_end, vah,
-                     xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed)
-                line.new(prof.time_start + offset_ms, val, poc_end, val,
-                     xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed)
-    drawn
-// Polyline outline — time-based, each column = 1 chart bar wide
-draw_polyline(ProfileData prof) =>
-    int sz = array.size(prof.prices)
+    for [i, k] in prof.keys
+        if drawn >= cap
+            break
+        float p = k * prof.step
+        int cnt = array.get(prof.counts, i)
+        for j = 0 to cnt - 1
+            if drawn >= cap
+                break
+            int t_idx = array.get(prof.letters, letter_ptr + j)
+            array.push(d.boxes, box.new(prof.time_start + j * COL_MS + offset_ms, p + half, prof.time_start + (j + 1) * COL_MS + offset_ms, p - half,
+                 xloc         = xloc.bar_time,
+                 border_color = k == prof.poc_key ? c_poc : na,
+                 bgcolor      = color.from_gradient(t_idx, 0, 20, g_start, g_end),
+                 text         = get_letter(t_idx),
+                 text_color   = txt_col,
+                 text_size    = size.auto))
+            drawn += 1
+        letter_ptr += cnt
+    d.box_count += drawn
+    int left    = prof.time_start + offset_ms
+    int poc_end = prof.time_start + (prof.max_count + 5) * COL_MS + offset_ms
+    float poc_p = prof.poc_key * prof.step
+    line poc_line = line.new(left, poc_p, na(ext) ? poc_end : math.max(poc_end, ext), poc_p, xloc = xloc.bar_time, color = c_poc, width = 2)
+    array.push(d.lines, poc_line)
+    // Value Area lines
+    if show_va
+        [vah, val] = get_value_area(prof)
+        array.push(d.lines, line.new(left, vah * prof.step, poc_end, vah * prof.step, xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed))
+        array.push(d.lines, line.new(left, val * prof.step, poc_end, val * prof.step, xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed))
+    poc_line
+// Polyline outline (NinjaTrader DrawPolylineProfile) — time-based, each column = 1 chart bar wide. Returns the POC line.
+draw_polyline(ProfileData prof, int ext, Drawn d) =>
+    line poc_line = na
+    int sz = array.size(prof.keys)
     if sz > 1
+        float half = prof.step / 2
+        int left = prof.time_start + offset_ms
         array<chart.point> pts = array.new<chart.point>()
         // Trace right edge bottom to top
-        for i = 0 to sz - 1
-            float p   = array.get(prof.prices, i)
-            int   cnt = array.get(prof.counts, i)
-            int   t   = prof.time_start + cnt * COL_MS + offset_ms
-            array.push(pts, chart.point.from_time(t, p - tick_s / 2))
-            array.push(pts, chart.point.from_time(t, p + tick_s / 2))
+        for [i, k] in prof.keys
+            int t = prof.time_start + array.get(prof.counts, i) * COL_MS + offset_ms
+            array.push(pts, chart.point.from_time(t, k * prof.step - half))
+            array.push(pts, chart.point.from_time(t, k * prof.step + half))
         // Trace left edge top to bottom
         for i = sz - 1 to 0
-            float p = array.get(prof.prices, i)
-            array.push(pts, chart.point.from_time(prof.time_start + offset_ms, p + tick_s / 2))
-            array.push(pts, chart.point.from_time(prof.time_start + offset_ms, p - tick_s / 2))
-        polyline.new(pts, closed = true, xloc = xloc.bar_time,
-             line_color = color.new(c_poly, 20),
-             fill_color = c_poly)
+            float p = array.get(prof.keys, i) * prof.step
+            array.push(pts, chart.point.from_time(left, p + half))
+            array.push(pts, chart.point.from_time(left, p - half))
+        array.push(d.polys, polyline.new(pts, closed = true, xloc = xloc.bar_time, line_color = color.new(c_poly, 29), fill_color = c_poly))
         // POC dashed line
         int poc_end = prof.time_start + (prof.max_count + 3) * COL_MS + offset_ms
-        line.new(prof.time_start + offset_ms, prof.poc_price,
-             poc_end, prof.poc_price,
-             xloc = xloc.bar_time,
-             color = c_poc, width = 1, style = line.style_dashed)
+        float poc_p = prof.poc_key * prof.step
+        poc_line := line.new(left, poc_p, na(ext) ? poc_end : math.max(poc_end, ext), poc_p, xloc = xloc.bar_time, color = c_poc, width = 1, style = line.style_dashed)
+        array.push(d.lines, poc_line)
         // Value Area lines
         if show_va
-            [vah, val] = get_value_area(prof.prices, prof.counts, prof.poc_price)
-            line.new(prof.time_start + offset_ms, vah, poc_end, vah,
-                 xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed)
-            line.new(prof.time_start + offset_ms, val, poc_end, val,
-                 xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed)
-// Live session — individual letter boxes
-draw_live() =>
-    if array.size(dev_boxes) > 0
-        for i = 0 to array.size(dev_boxes) - 1
-            box.delete(array.get(dev_boxes, i))
-        array.clear(dev_boxes)
-    if array.size(dev_lines) > 0
-        for i = 0 to array.size(dev_lines) - 1
-            line.delete(array.get(dev_lines, i))
-        array.clear(dev_lines)
-    array<float> price_keys = map.keys(tpo_rows)
-    if array.size(price_keys) > 0
-        float max_len = 0
-        float poc_p   = 0.0
-        for i = 0 to array.size(price_keys) - 1
-            float p = array.get(price_keys, i)
-            TimeList obj = map.get(tpo_rows, p)
-            if array.size(obj.values) > max_len
-                max_len := array.size(obj.values)
-        array.sort(price_keys)
-        array<int> sorted_counts = array.new<int>()
-        for i = 0 to array.size(price_keys) - 1
-            TimeList o = map.get(tpo_rows, array.get(price_keys, i))
-            array.push(sorted_counts, array.size(o.values))
-        poc_p := pick_poc(price_keys, sorted_counts, int(max_len))
-        int total_periods = 20
-        for i = 0 to array.size(price_keys) - 1
-            float p = array.get(price_keys, i)
-            TimeList obj = map.get(tpo_rows, p)
-            array<int> times = obj.values
-            int cnt = array.size(times)
-            if cnt > 0
-                for j = 0 to cnt - 1
-                    int t_idx = array.get(times, j)
-                    string let = get_letter(t_idx)
-                    color g_start = color.new(c_start, bg_trans)
-                    color g_end   = color.new(c_end, bg_trans)
-                    color bg = color.from_gradient(t_idx, 0, total_periods, g_start, g_end)
-                    color border = na
-                    if p == poc_p
-                        border := c_poc
-                    int t_left  = start_t + j * COL_MS + offset_ms
-                    int t_right = start_t + (j + 1) * COL_MS + offset_ms
-                    box b = box.new(t_left, p + tick_s / 2,
-                         t_right, p - tick_s / 2,
-                         xloc = xloc.bar_time,
-                         border_color = border, bgcolor = bg,
-                         text = let, text_color = txt_col,
-                         text_size = size.auto)
-                    array.push(dev_boxes, b)
-        int poc_end = start_t + (int(max_len) + 5) * COL_MS + offset_ms
-        line l = line.new(start_t + offset_ms, poc_p,
-             poc_end, poc_p,
-             xloc = xloc.bar_time,
-             color = c_poc, width = 2)
-        array.push(dev_lines, l)
-        // Value Area lines (live)
-        if show_va
-            // Build temporary arrays for VA calculation
-            array<float> live_prices = array.new<float>()
-            array<int>   live_counts = array.new<int>()
-            for i = 0 to array.size(price_keys) - 1
-                float p = array.get(price_keys, i)
-                TimeList obj = map.get(tpo_rows, p)
-                array.push(live_prices, p)
-                array.push(live_counts, array.size(obj.values))
-            [vah, val] = get_value_area(live_prices, live_counts, poc_p)
-            line lvah = line.new(start_t + offset_ms, vah, poc_end, vah,
-                 xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed)
-            line lval = line.new(start_t + offset_ms, val, poc_end, val,
-                 xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed)
-            array.push(dev_lines, lvah)
-            array.push(dev_lines, lval)
-// -----------------------------------------------------------------------------
-// 6. MAIN LOGIC LOOP
-// -----------------------------------------------------------------------------
-if save_trig
-    save_profile()
-if reset_trig
-    map.clear(tpo_rows)
-    start_t := time
-    start_b := bar_index
-if time_ok
-    int ms_pass = time - start_t
-    int t_idx   = math.floor(ms_pass / (blk_min * 60 * 1000))
-    float h = round_price(high)
-    float l = round_price(low)
-    int steps = int(math.round((h - l) / tick_s))
-    for i = 0 to steps
-        float p = l + (i * tick_s)
-        TimeList obj = map.get(tpo_rows, p)
-        if na(obj)
-            obj := TimeList.new(array.new<int>())
-            map.put(tpo_rows, p, obj)
-        array<int> times = obj.values
-        bool exists = false
-        if array.size(times) > 0
-            if array.get(times, array.size(times) - 1) == t_idx
-                exists := true
-        if not exists
-            array.push(times, t_idx)
-// -----------------------------------------------------------------------------
-// 7. BATCH DRAW ON LAST BAR
-// -----------------------------------------------------------------------------
-if barstate.islast
+            [vah, val] = get_value_area(prof)
+            array.push(d.lines, line.new(left, vah * prof.step, poc_end, vah * prof.step, xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed))
+            array.push(d.lines, line.new(left, val * prof.step, poc_end, val * prof.step, xloc = xloc.bar_time, color = c_va, width = 1, style = line.style_dashed))
+    poc_line
+clear_drawn(Drawn d) =>
+    for b in d.boxes
+        box.delete(b)
+    array.clear(d.boxes)
+    for l in d.lines
+        line.delete(l)
+    array.clear(d.lines)
+    for pl in d.polys
+        polyline.delete(pl)
+    array.clear(d.polys)
+    d.poc := na
+    d.box_count := 0
+// The saved days (NinjaTrader OnRender): the newest Days with Letter Detail in letters, newest first while their boxes
+// fit beside `reserve` (the developing day's); the rest of them (also with Show Polyline Outlines off), and up to Max
+// Polyline Days before them, as outlines.
+// Drawn oldest first, as NinjaTrader paints them. ext_now: the latest day's Extend POC end (the last bar).
+draw_saved(Drawn d, int reserve, int ext_now) =>
+    clear_drawn(d)
     int total = array.size(saved_profiles)
     if total > 0
         int letter_start = math.max(total - box_days, 0)
-        int boxes_used   = 0
-        // Draw older profiles as polylines, capped to poly_days most recent
-        if show_poly and letter_start > 0
-            int poly_start = math.max(letter_start - poly_days, 0)
-            for i = poly_start to letter_start - 1
-                draw_polyline(array.get(saved_profiles, i))
-        // Draw recent profiles with full letter detail
-        for i = letter_start to total - 1
+        int first = show_poly ? math.max(letter_start - poly_days, 0) : letter_start
+        int budget = MAX_BOXES - reserve
+        int fit_from = total
+        for i = total - 1 to letter_start
+            int need = array.get(saved_profiles, i).total_letters
+            if need > budget
+                break
+            budget -= need
+            fit_from := i
+        for i = first to total - 1
             ProfileData prof = array.get(saved_profiles, i)
-            boxes_used += draw_letter_boxes(prof)
-
-    // Always clean live drawings first (so they disappear instantly when toggled off)
-    if array.size(dev_boxes) > 0
-        for i = 0 to array.size(dev_boxes) - 1
-            box.delete(array.get(dev_boxes, i))
-        array.clear(dev_boxes)
-    if array.size(dev_lines) > 0
-        for i = 0 to array.size(dev_lines) - 1
-            line.delete(array.get(dev_lines, i))
-        array.clear(dev_lines)
-
-    // Only draw live/current day if the toggle is on
-    if time_ok and show_live
-        draw_live()
+            int ext = ext_poc ? (i + 1 < total ? array.get(saved_profiles, i + 1).time_end : ext_now) : na
+            line poc_line = na
+            int base = na
+            if i >= fit_from
+                poc_line := draw_letter_boxes(prof, ext, MAX_BOXES, d)
+                base := prof.time_start + (prof.max_count + 5) * COL_MS + offset_ms
+            else
+                poc_line := draw_polyline(prof, ext, d)
+                base := prof.time_start + (prof.max_count + 3) * COL_MS + offset_ms
+            if i == total - 1
+                d.poc := poc_line
+                d.poc_base := base
+    d.seq := saved_seq
+    d.reserve := reserve
+// -----------------------------------------------------------------------------
+// 7. MAIN LOGIC LOOP (NinjaTrader OnBarUpdate; it skips the first bar)
+// -----------------------------------------------------------------------------
+if bar_index >= 1
+    if has_live and (new_sess or not time_ok)
+        ProfileData prof = build_profile(tpo_rows, start_t, last_t, live_step)
+        if not na(prof)
+            array.push(saved_profiles, prof)
+            saved_seq += 1
+            if array.size(saved_profiles) > box_days + poly_days
+                array.shift(saved_profiles)
+        map.clear(tpo_rows)
+        has_live := false
+    if new_sess
+        sess_open := use_sess ? win_open : tmpl_open
+        start_t   := time
+        live_step := row_step()
+        has_live  := true
+    live_in := time_ok and has_live
+    if live_in
+        // Letters from the session open; -1 ms: a bar closing exactly on a block boundary belongs to the block it ends
+        int t_idx = math.max(int(math.floor((t_close - sess_open - 1) / (blk_min * 60000))), 0)
+        int k_low  = round_away(low / live_step)
+        int k_high = round_away(high / live_step)
+        for k = math.min(k_low, k_high) to math.max(k_low, k_high)
+            TimeList obj = map.get(tpo_rows, k)
+            if na(obj)
+                obj := TimeList.new(array.new<int>())
+                map.put(tpo_rows, k, obj)
+            if array.size(obj.values) == 0 or array.last(obj.values) != t_idx
+                array.push(obj.values, t_idx)
+        last_t := time
+// -----------------------------------------------------------------------------
+// 8. DRAW ON LAST BAR
+// -----------------------------------------------------------------------------
+var Drawn saved_drawn = Drawn.new(array.new<box>(), array.new<line>(), array.new<polyline>(), na, na, -1, 0, 0)
+var Drawn live_drawn  = Drawn.new(array.new<box>(), array.new<line>(), array.new<polyline>(), na, na, -1, 0, 0)
+if barstate.islast
+    // The developing day is drawn again on every update (cleaned first, so it disappears when toggled off)
+    clear_drawn(live_drawn)
+    ProfileData live = show_live and live_in ? build_profile(tpo_rows, start_t, time, live_step) : na
+    // A developing day that needs more boxes than TradingView draws is an outline (NinjaTrader draws it in letters),
+    // not letters cut off at the top; then it reserves no boxes and the saved days keep them
+    bool live_boxes = na(live) ? false : live.total_letters <= MAX_BOXES
+    int live_need = live_boxes ? live.total_letters : 0
+    int ext_now = time + COL_MS   // NinjaTrader: the last bar plus one bar
+    int live_ext = ext_poc ? ext_now : na
+    // Saved days are drawn once: again only when a day is saved, when the developing day needs boxes they hold, or
+    // when it gives back boxes they were drawn without (it became an outline; at most once a day)
+    if saved_drawn.seq != saved_seq or (saved_drawn.box_count > 0 and saved_drawn.box_count + live_need > MAX_BOXES) or live_need < saved_drawn.reserve
+        draw_saved(saved_drawn, live_need, ext_now)
+    else if ext_poc and not na(saved_drawn.poc)
+        line.set_x2(saved_drawn.poc, math.max(saved_drawn.poc_base, ext_now))
+    if live_boxes
+        draw_letter_boxes(live, live_ext, MAX_BOXES - saved_drawn.box_count, live_drawn)
+    else if not na(live)
+        draw_polyline(live, live_ext, live_drawn)

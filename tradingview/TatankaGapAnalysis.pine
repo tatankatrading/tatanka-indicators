@@ -1,36 +1,39 @@
 // © TatankaTrading
+// Tatanka Gap Analysis v1.1.0 for TradingView - tatankatrading.com
+// v1.1.0 follows the NinjaTrader 8 Gap Analysis v1.1.0 (ninjatrader/TatankaGapAnalysis.cs): a bar is RTH by its close
+// time, gaps on charts with no bars between RTH sessions, NinjaTrader's table, labels, colors and alerts, Maximum Gaps
+// counted in view, a message on unsupported charts, and Use Instrument Hours.
 //@version=6
 indicator("Gap Analysis", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
 
 // Process the full chart dataset; drawing limits are separate from stored history.
 const int MAX_STORED_GAPS = 100000  // Pine's per-array limit.
 const int MAX_DRAWINGS = 500
+const string CT = "America/Chicago"
 
 // ============================================================================
 // INPUTS
 // ============================================================================
 
-string u_tz = "America/Chicago"
-
 g_gap = "═══ Gap Settings ═══"
 gap_enable       = input.bool(true, "Enable Gap Analysis", group=g_gap)
-gap_rth_session  = input.session("0830-1500", "RTH Session", group=g_gap)
-gap_min_pts      = input.float(0.0, "Min Gap Size (Points)", group=g_gap, tooltip="Minimum gap size in points to display. Set to 0 to show all gaps.")
-gap_hist_count   = input.int(500, "Maximum Gaps to Show", minval=1, maxval=500, group=g_gap, tooltip="Show the newest eligible gaps from all available chart history, including the latest gap. Hidden filled gaps do not consume display slots. TradingView allows 500 boxes: up to 500 one-box gaps, or 250 when every gap needs both an unfilled box and touched-area box. Tracking continues for older gaps even when they cannot be drawn.")
-i_gap_extend_right = input.bool(true, "Extend Unfilled Gaps Right", group=g_gap, tooltip="Extend displayed unfilled zones and settle lines to the right until filled. Maximum Gaps to Show limits drawings only. When disabled, historical zones end at the next detected gap and the newest ends at the current bar.")
+gap_rth_session  = input.session("0830-1500", "RTH Session", group=g_gap, tooltip="Chicago time, including daylight saving time, whatever the chart's time zone. A bar is RTH by its close time, as NinjaTrader stamps bars: on a 1-minute chart the 08:30-08:31 bar is the first RTH bar and the 14:59-15:00 bar the last. The fill target is the last RTH bar's close, not the exchange settlement.")
+gap_min_pts      = input.float(0.0, "Min Gap Size (Points)", minval=0.0, group=g_gap, tooltip="Minimum gap size in points to display. Set to 0 to show all gaps.")
+gap_hist_count   = input.int(0, "Maximum Gaps to Show", minval=0, group=g_gap, tooltip="0 = all. Otherwise the newest gaps that reach the visible part of the chart. All gaps stay tracked. TradingView draws at most 500 boxes: if the gaps in view need more, the oldest of them aren't drawn.")
+i_gap_extend_right = input.bool(true, "Extend Unfilled Gaps Right", group=g_gap, tooltip="Extend unfilled zones and target lines to the right until filled. When disabled, zones end at the next gap and the newest ends at the current bar.")
 
 g_vis = "═══ Visual Settings ═══"
-gap_bull_color   = input.color(color.new(#22c55e, 80), "Bull Gap Color (Up)", group=g_vis)
-gap_bear_color   = input.color(color.new(#ef4444, 80), "Bear Gap Color (Down)", group=g_vis)
-gap_fill_color   = input.color(color.new(#64748b, 90), "Filled Gap Color", group=g_vis)
-gap_settle_style = input.string("Dashed", "Settle Line Style", options=["Solid", "Dashed", "Dotted"], group=g_vis)
-gap_settle_width = input.int(1, "Settle Line Width", minval=1, maxval=4, group=g_vis)
+gap_bull_color   = input.color(color.new(#32CD32, 80), "Bull Gap Color (Up)", group=g_vis, tooltip="The color's transparency is the unfilled zone's (80 = 20% opacity). Its outline, target line and label use the color itself.")
+gap_bear_color   = input.color(color.new(#CD5C5C, 80), "Bear Gap Color (Down)", group=g_vis, tooltip="The color's transparency is the unfilled zone's (80 = 20% opacity). Its outline, target line and label use the color itself.")
+gap_fill_color   = input.color(color.new(#708090, 90), "Filled Gap Color", group=g_vis, tooltip="Filled gaps and the touched part of a partly filled one. The color's transparency is theirs (90 = 10% opacity).")
+gap_settle_style = input.string("Dashed", "Target Line Style", options=["Solid", "Dashed", "Dotted"], group=g_vis)
+gap_settle_width = input.int(1, "Target Line Width", minval=1, maxval=4, group=g_vis)
 gap_lbl_size_in  = input.string("Small", "Label Size", options=["Tiny", "Small", "Normal", "Large"], group=g_vis)
 gap_show_zone    = input.bool(true, "Show Gap Zone (Shading)", group=g_vis)
 i_gap_partial_fill = input.bool(true, "Shrink Zone as Price Fills Gap", group=g_vis, tooltip="Shrink the colored zone to the unfilled portion using candle wicks. Up gaps shrink downward; down gaps shrink upward. The deepest fill is retained when price moves away. Tracking includes every chart bar, including overnight bars when available.")
 i_gap_show_filled_part = input.bool(true, "Show Partially Filled Area", group=g_vis, tooltip="With shrinking enabled, shade the touched portion using Filled Gap Color. Turn off to show only the remaining colored zone. Fully filled gaps still follow Hide Filled Gaps.")
-gap_show_settle  = input.bool(true, "Show Settle Line", group=g_vis)
-gap_show_labels  = input.bool(true, "Show Gap Labels", group=g_vis)
+gap_show_settle  = input.bool(true, "Show RTH Close Target Line", group=g_vis, tooltip="A line at the prior RTH close: the price that fills the gap.")
+gap_show_labels  = input.bool(true, "Show Gap Labels", group=g_vis, tooltip="At the start of each gap on screen: direction, size and percent filled.")
 gap_hide_filled  = input.bool(true, "Hide Filled Gaps", group=g_vis, tooltip="Remove gaps from the chart once they have been filled.")
 
 g_tbl = "═══ Table Settings ═══"
@@ -39,8 +42,11 @@ gap_tbl_pos      = input.string("Top Right", "Table Position", options=["Top Rig
 gap_tbl_size     = input.string("Normal", "Table Text Size", options=["Tiny", "Small", "Normal", "Large"], group=g_tbl)
 
 g_alert = "═══ Alerts ═══"
-gap_alert_fill   = input.bool(true, "Alert on Gap Fill", group=g_alert)
-gap_alert_new    = input.bool(true, "Alert on New Gap", group=g_alert)
+gap_alert_fill   = input.bool(true, "Alert on Gap Fill", group=g_alert, tooltip="Each fill alerts once, also when a gap opens and fills on the same bar. Live data only: loading history doesn't replay alerts. Create the alert with \"Any alert() function call\".")
+gap_alert_new    = input.bool(true, "Alert on New Gap", group=g_alert, tooltip="Each new gap alerts once. Live data only: loading history doesn't replay alerts. Create the alert with \"Any alert() function call\".")
+
+// v1.1.0, declared after the others so charts that already have the script keep their settings
+gap_use_ih       = input.bool(true, "Use Instrument Hours", group=g_gap, tooltip="RTH Session is written for ES's regular hours (08:30-15:00 CT). On another futures market its start and end each move to that market's own (GC 07:20-12:30, CL 08:00-13:30): a time nearer the open moves with the open, one nearer the close with the close. Times that would meet or cross on a market show a message instead. ES, NQ, YM and RTY don't change. Off: as typed on every market.")
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -71,388 +77,369 @@ get_pos(string s) =>
 f_fmt_price(float p) =>
     str.tostring(p, format.mintick)
 
+// Percent as NinjaTrader formats it ("0.##": 37.5, 33.33, 0)
+f_fmt_pct(float p) =>
+    str.tostring(p, "0.##")
+
+// Minutes of the day as HH:mm
+f_clock(int m) =>
+    int h = int(math.floor(m / 60))
+    (h < 10 ? "0" : "") + str.tostring(h) + ":" + (m % 60 < 10 ? "0" : "") + str.tostring(m % 60)
+
+// HHmm as minutes of the day, -1 if it isn't one
+f_parse_hhmm(string t) =>
+    int m = -1
+    if str.length(t) == 4
+        float hh = str.tonumber(str.substring(t, 0, 2))
+        float mm = str.tonumber(str.substring(t, 2, 4))
+        if not na(hh) and not na(mm) and hh >= 0 and hh <= 23 and mm >= 0 and mm <= 59 and hh == math.floor(hh) and mm == math.floor(mm)
+            m := int(hh) * 60 + int(mm)
+    m
+
+// HHmm-HHmm (any ":days" TradingView adds is ignored, as NinjaTrader has none): [ok, start, end] in minutes
+f_parse_session(string s) =>
+    int colon = str.pos(s, ":")
+    string core = na(colon) ? s : str.substring(s, 0, colon)
+    array<string> parts = str.split(core, "-")
+    int a = array.size(parts) == 2 ? f_parse_hhmm(array.get(parts, 0)) : -1
+    int b = array.size(parts) == 2 ? f_parse_hhmm(array.get(parts, 1)) : -1
+    [a >= 0 and b >= 0, a, b]
+
 // ============================================================================
-// SESSION DETECTION
+// SESSION DETECTION (Use Instrument Hours)
 // ============================================================================
 
-bool is_rth = not na(time(timeframe.period, gap_rth_session, u_tz))
-bool rth_open = is_rth and not is_rth[1]
-bool rth_close = not is_rth and is_rth[1]
+// Each market's regular hours (CT minutes of the day) by root, micros with their parent's: the Tatanka AMT Toolkit's
+// table (v1.2.4), as NinjaTrader's InstrumentHours. A root not listed has ES's hours (08:30-15:00).
+f_instrument_hours(string r) =>
+    int o = 510
+    int c = 900
+    if r == "CL" or r == "MCL" or r == "QM" or r == "NG" or r == "RB" or r == "HO"
+        o := 480
+        c := 810
+    else if r == "GC" or r == "MGC"
+        o := 440
+        c := 750
+    else if r == "SI" or r == "SIL"
+        o := 445
+        c := 745
+    else if r == "HG" or r == "MHG"
+        o := 430
+        c := 720
+    else if r == "PL"
+        o := 440
+        c := 725
+    else if r == "PA"
+        o := 450
+        c := 720
+    else if r == "ZT" or r == "ZF" or r == "ZN" or r == "TN" or r == "ZB" or r == "UB" or r == "SR3" or r == "6E" or r == "M6E" or r == "6B" or r == "6J" or r == "6A" or r == "6C" or r == "6S" or r == "6N" or r == "6M"
+        o := 440
+        c := 840
+    [o, c]
 
-// Include the whole fill bar, even when the gap fills on its opening bar.
-// A minimal fallback keeps drawings valid if the chart has no known bar close time.
+// A CT time written for ES's hours at the same place in the market's (NinjaTrader InstrumentHours.Move): one nearer
+// the open moves with the open, one nearer the close with the close; the overnight (before 07:00, from 16:00) stays.
+f_move_time(int m, int o, int c) =>
+    m < 420 or m >= 960 ? m : m + (math.abs(m - 510) <= math.abs(m - 900) ? o - 510 : c - 900)
+
+[rth_ok, rth_start0, rth_end0] = f_parse_session(gap_rth_session)
+// Futures only: a stock's ticker can be the same as a futures root (CL, PL, NG)
+[ih_open, ih_close] = f_instrument_hours(syminfo.type == "futures" ? str.upper(syminfo.root) : "")
+bool ih_moves = gap_use_ih and (ih_open != 510 or ih_close != 900)
+// Start and end each move on their own (NinjaTrader InstrumentHours.Apply)
+int rth_start = ih_moves ? f_move_time(rth_start0, ih_open, ih_close) : rth_start0
+int rth_end   = ih_moves ? f_move_time(rth_end0, ih_open, ih_close) : rth_end0
+
+// Why the indicator can't run here, shown on the chart instead (NinjaTrader's configurationError); na: it can
+string config_error = na
+if not rth_ok or rth_start0 == rth_end0
+    config_error := "Enter different, valid RTH start and end times."
+else if not (timeframe.isminutes or timeframe.isseconds) or not chart.is_standard
+    config_error := "Use a Minute or Second chart (bars or candles, not Heikin Ashi, Renko or other types). Session boundaries require time-based bars."
+else if ih_moves and (rth_start == rth_end or (rth_start < rth_end and not (rth_start0 < rth_end0)) or (not (rth_start < rth_end) and rth_start0 < rth_end0))
+    string why = rth_start == rth_end ? "the start and end to the same time" : "the start and end past each other (" + f_clock(rth_start) + "-" + f_clock(rth_end) + ")"
+    config_error := "RTH " + f_clock(rth_start0) + "-" + f_clock(rth_end0) + " is no session on " + syminfo.root + ": its regular hours (" + f_clock(ih_open) + "-" + f_clock(ih_close) + " CT) move " + why + ". Enter other times, or turn Use Instrument Hours off."
+bool engine_on = gap_enable and na(config_error)
+
+// The bar's close time, NinjaTrader's time stamp. Include the whole fill bar, even when the gap fills on its opening
+// bar; a minimal fallback keeps drawings valid if the chart has no known bar close time.
 int gap_bar_end_time = na(time_close) ? time + 1 : math.max(time + 1, time_close)
+int prev_bar_time = time[1]
+
+// The RTH session a bar belongs to by its close time (NinjaTrader SessionKey): the 08:30 bar (08:29-08:30) is pre-RTH,
+// the 15:00 bar (14:59-15:00) is the last RTH bar, and a bar straddling either counts by where it closes. Its date as a
+// day number; na outside RTH. A new number is a new session, also with no bar between two RTH sessions.
+f_session_key(int bar_end) =>
+    int inst = bar_end - 1
+    int clock = hour(inst, CT) * 60 + minute(inst, CT)
+    int day_no = int(math.floor(timestamp("UTC", year(inst, CT), month(inst, CT), dayofmonth(inst, CT), 0, 0) / 86400000))
+    int key = na
+    if rth_start < rth_end
+        key := clock >= rth_start and clock < rth_end ? day_no : na
+    else
+        key := clock >= rth_start ? day_no : clock < rth_end ? day_no - 1 : na
+    key
 
 // ============================================================================
-// SETTLE PRICE CAPTURE
+// GAP DETECTION & TRACKING (NinjaTrader GapEngine.Update)
 // ============================================================================
 
-// Track the close of the last RTH bar as settle
-var float prev_settle = na
-var float current_settle = na
-var float tracking_settle = na
+type Gap
+    int   ordinal
+    int   start_bar
+    int   start_time            // open time of the gap's first RTH bar
+    int   dir                   // 1 = bull, -1 = bear
+    float open_price            // that bar's open
+    float settle                // the prior RTH close: the fill target
+    float fill_edge             // how far price has reached into the gap; never grows back
+    int   next_bar = -1         // the next gap's first bar
+    int   next_time             // its open time
+    int   next_prev_time        // the open time of the bar before it
+    int   fill_bar = -1         // the bar that filled it (an opening-bar fill included)
+    int   fill_time             // that bar's open time
+    int   fill_end              // that bar's close time
 
-// During RTH, continuously track close as potential settle
-if is_rth
-    tracking_settle := close
+method filled(Gap g) =>
+    g.fill_bar >= 0
 
-// When RTH ends, lock in the settle
-if rth_close and not na(tracking_settle)
-    prev_settle := current_settle
-    current_settle := tracking_settle
+method gap_size(Gap g) =>
+    math.abs(g.open_price - g.settle)
+
+method fill_pct(Gap g) =>
+    g.filled() ? 100.0 : math.min(100.0, math.abs(g.open_price - g.fill_edge) / g.gap_size() * 100.0)
+
+// Append oldest-to-newest; only unfilled gaps need work on each bar.
+var array<Gap> gap_history = array.new<Gap>()
+var array<Gap> gap_active  = array.new<Gap>()
+var int   tracked_session = na   // the last RTH session seen
+var float tracked_close   = na   // its last RTH bar's close so far
+var int   consecutive     = 0    // same-direction gaps in a row, the latest included
+
+Gap new_gap = na
+array<Gap> filled_now = array.new<Gap>()
+
+if engine_on
+    int key = f_session_key(gap_bar_end_time)
+    if not na(key)
+        if na(tracked_session) or key != tracked_session
+            // The first loaded session warms up the RTH close. The next session can create a gap, even on RTH-only
+            // charts with no overnight bars.
+            if not na(tracked_session)
+                float gap_size_pts = open - tracked_close
+                if math.abs(gap_size_pts) > 0 and math.abs(gap_size_pts) >= gap_min_pts
+                    Gap prior = array.size(gap_history) > 0 ? array.last(gap_history) : na
+                    Gap g = Gap.new(ordinal = array.size(gap_history), start_bar = bar_index, start_time = time, dir = gap_size_pts > 0 ? 1 : -1, open_price = open, settle = tracked_close, fill_edge = open)
+                    if not na(prior)
+                        prior.next_bar := bar_index
+                        prior.next_time := time
+                        prior.next_prev_time := prev_bar_time
+                    consecutive := not na(prior) and prior.dir == g.dir ? consecutive + 1 : 1
+                    // Only trim if Pine's hard array capacity is reached.
+                    if array.size(gap_history) >= MAX_STORED_GAPS
+                        Gap oldest = array.shift(gap_history)
+                        if array.size(gap_active) > 0 and array.first(gap_active).start_bar == oldest.start_bar
+                            array.shift(gap_active)
+                    array.push(gap_history, g)
+                    array.push(gap_active, g)
+                    new_gap := g
+            tracked_session := key
+        tracked_close := close
+
+    // Fill tracking: every unfilled gap, every bar (filled history is never rescanned). Reverse iteration safely removes
+    // completed gaps without skipping a neighbor.
+    if array.size(gap_active) > 0
+        for active_pos = array.size(gap_active) - 1 to 0
+            Gap g = array.get(gap_active, active_pos)
+            g.fill_edge := g.dir > 0 ? math.max(g.settle, math.min(g.fill_edge, low)) : math.min(g.settle, math.max(g.fill_edge, high))
+            if g.dir > 0 ? low <= g.settle : high >= g.settle
+                g.fill_edge := g.settle
+                g.fill_bar := bar_index
+                g.fill_time := time
+                g.fill_end := gap_bar_end_time
+                array.push(filled_now, g)
+                array.remove(gap_active, active_pos)
+
+// ─── Alerts: one per event ────────────────────────────────────
+// Every new gap and every fill alerts once, also two on one bar (NinjaTrader's alert per gap). A live bar runs on
+// every tick, so the events already sent on this bar are remembered across ticks (varip).
+varip int    alert_bar = -1
+varip string alert_ids = ""
+if barstate.isrealtime
+    if alert_bar != bar_index
+        alert_bar := bar_index
+        alert_ids := ""
+    if gap_alert_new and not na(new_gap)
+        string id_new = "|N" + str.tostring(new_gap.start_bar) + "|"
+        if not str.contains(alert_ids, id_new)
+            alert_ids += id_new
+            alert("GAP " + (new_gap.dir > 0 ? "UP" : "DOWN") + " " + f_fmt_price(new_gap.gap_size()) + " pts | Open: " + f_fmt_price(new_gap.open_price) + " | RTH close: " + f_fmt_price(new_gap.settle), alert.freq_all)
+    if gap_alert_fill
+        for g in filled_now
+            string id_fill = "|F" + str.tostring(g.start_bar) + "|"
+            if not str.contains(alert_ids, id_fill)
+                alert_ids += id_fill
+                alert("GAP " + (g.dir > 0 ? "UP" : "DOWN") + " FILLED | " + f_fmt_price(g.gap_size()) + " pts in " + str.tostring(g.fill_bar - g.start_bar) + " bars", alert.freq_all)
 
 // ============================================================================
-// ATR FOR CONTEXT
+// VISUALIZATION: GAP ZONES, TARGET LINES, LABELS
 // ============================================================================
 
-atr_14 = ta.atr(14)
+// The last bar a gap is drawn to, as its open time (NinjaTrader DrawingEndBar): the fill bar or the current bar, and
+// with Extend off no later than the bar before the next gap.
+method end_bar_time(Gap g) =>
+    int b = g.filled() ? g.fill_bar : bar_index
+    int t = g.filled() ? g.fill_time : time
+    if not i_gap_extend_right and g.next_bar >= 0 and g.next_bar - 1 < b
+        b := g.next_bar - 1
+        t := g.next_prev_time
+    b < g.start_bar ? g.start_time : t
 
-// ============================================================================
-// GAP DETECTION & TRACKING
-// ============================================================================
+// The boxes a gap needs, so the newest gaps get TradingView's 500 first
+method boxes_needed(Gap g) =>
+    int n = 0
+    if gap_show_zone
+        float top = math.max(g.open_price, g.settle)
+        float bot = math.min(g.open_price, g.settle)
+        if g.filled() or not i_gap_partial_fill
+            n := 1
+        else
+            if i_gap_show_filled_part and g.fill_pct() > 0 and (g.dir > 0 ? top > g.fill_edge : g.fill_edge > bot)
+                n += 1
+            if g.dir > 0 ? g.fill_edge > bot : top > g.fill_edge
+                n += 1
+    n
 
-// Append oldest-to-newest so active gap indices stay stable as history grows.
-var float[]   gap_open_prices  = array.new_float()
-var float[]   gap_settle_prices = array.new_float()
-var float[]   gap_sizes        = array.new_float()
-var int[]     gap_directions   = array.new_int()      // 1 = bull, -1 = bear
-var bool[]    gap_filled       = array.new_bool()
-var int[]     gap_fill_bars    = array.new_int()       // 0 also allows an opening-bar fill; use gap_filled for status
-var int[]     gap_start_bars   = array.new_int()
-var float[]   gap_fill_pcts    = array.new_float()     // % of gap filled so far
-var int[]     gap_start_times  = array.new_int()
-var int[]     gap_fill_times   = array.new_int()       // close time of the first fully filled bar
-var int[]     gap_active_indices = array.new_int()     // only unfilled gaps need work on each bar
+f_zone(int left, int right, float top, float bot, color c, float opacity, bool outline, string ext, array<box> boxes) =>
+    array.push(boxes, box.new(left, top, right, bot, xloc = xloc.bar_time, extend = ext, bgcolor = color.new(c, 100 - opacity * 100),
+         border_color = outline ? color.new(c, 100 - math.min(0.7, opacity + 0.25) * 100) : na, border_width = outline ? 1 : 0))
 
-// Current session gap state
-var float cur_gap_size     = na
-var int   cur_gap_dir      = 0
-var bool  cur_gap_filled   = false
-var int   cur_gap_bar_start = 0
-var float cur_gap_open     = na
-var float cur_gap_settle   = na
-var float cur_gap_max_fill = 0.0
-var int   cur_gap_fill_bar = 0
+// One gap (NinjaTrader RenderGap): colors from the inputs, older gaps faded; the zone (or its touched and remaining
+// parts), the target line and, when its start is on screen, the label.
+f_draw_gap(Gap g, int stored, bool label_on, array<box> boxes, array<line> lines, array<label> labels) =>
+    float top = math.max(g.open_price, g.settle)
+    float bot = math.min(g.open_price, g.settle)
+    bool is_filled = g.filled()
+    bool extends = i_gap_extend_right and not is_filled
+    int left = g.start_time
+    int right = is_filled ? g.fill_end : gap_bar_end_time
+    if not i_gap_extend_right and g.next_bar >= 0
+        right := math.min(right, g.next_time)
+    right := math.max(left + 1, right)
+    string ext = extends ? extend.right : extend.none
+    float fade = math.max(0.4, 1 - math.min(stored - 1 - g.ordinal, 4) * 0.15)
+    color dir_col = g.dir > 0 ? gap_bull_color : gap_bear_color
+    color act_col = is_filled ? gap_fill_color : dir_col
+    float dir_op = (100 - color.t(dir_col)) / 100 * fade
+    float fill_op = (100 - color.t(gap_fill_color)) / 100 * fade
+    if gap_show_zone
+        if is_filled or not i_gap_partial_fill
+            f_zone(left, right, top, bot, act_col, is_filled ? fill_op : dir_op, true, ext, boxes)
+        else
+            // Only the remaining portion extends right; the touched area stops at the current bar.
+            if i_gap_show_filled_part and g.fill_pct() > 0
+                float t_top = g.dir > 0 ? top : g.fill_edge
+                float t_bot = g.dir > 0 ? g.fill_edge : bot
+                if t_top > t_bot
+                    f_zone(left, extends ? gap_bar_end_time : right, t_top, t_bot, gap_fill_color, fill_op, false, extend.none, boxes)
+            float r_top = g.dir > 0 ? g.fill_edge : top
+            float r_bot = g.dir > 0 ? bot : g.fill_edge
+            if r_top > r_bot
+                f_zone(left, right, r_top, r_bot, dir_col, dir_op, true, ext, boxes)
+    // RTH close target line (fill target)
+    if gap_show_settle
+        array.push(lines, line.new(left, g.settle, right, g.settle, xloc = xloc.bar_time, extend = ext, color = color.new(act_col, 100 - 75 * fade), style = get_line_style(gap_settle_style), width = gap_settle_width))
+    // Label at the gap's open, above a gap up and below a gap down, from its start to the right
+    if gap_show_labels and label_on
+        string txt = (g.dir > 0 ? "GAP UP" : "GAP DOWN") + "  " + f_fmt_price(g.gap_size()) + " pts\n" + (is_filled ? "FILLED" : f_fmt_pct(g.fill_pct()) + "% FILLED")
+        array.push(labels, label.new(left, g.open_price, txt, xloc = xloc.bar_time, color = color.new(color.black, 30), textcolor = color.new(act_col, 0), style = g.dir > 0 ? label.style_label_lower_left : label.style_label_upper_left, size = get_size(gap_lbl_size_in), textalign = text.align_left))
 
-// Consecutive gap tracking
-var int consec_bull = 0
-var int consec_bear = 0
+f_table_row(table t, int row, string key, string value, color value_col, string sz) =>
+    table.cell(t, 0, row, key, text_color = #F5F5F5, text_size = sz, text_halign = text.align_left)
+    table.cell(t, 1, row, value, text_color = value_col, text_size = sz, text_halign = text.align_right)
 
 // Drawing arrays
 var box[]   gap_boxes   = array.new_box()
 var line[]  gap_lines   = array.new_line()
 var label[] gap_labels  = array.new_label()
+var table   gap_table   = na
+var table   msg_table   = na
 
-// ─── New Gap Detection ─────────────────────────────────────────
-
-if rth_open and gap_enable
-    float rth_open_price = open
-    float settle_ref = current_settle  // settle from the session that just ended
-
-    if not na(settle_ref)
-        float gap_size_pts = rth_open_price - settle_ref
-        float abs_gap = math.abs(gap_size_pts)
-        
-        if abs_gap >= gap_min_pts
-            int dir = gap_size_pts > 0 ? 1 : gap_size_pts < 0 ? -1 : 0
-            
-            if dir != 0
-                // Update consecutive counters
-                if dir == 1
-                    consec_bull += 1
-                    consec_bear := 0
-                else
-                    consec_bear += 1
-                    consec_bull := 0
-                
-                // Only trim if Pine's hard array capacity is reached.
-                if array.size(gap_open_prices) >= MAX_STORED_GAPS
-                    array.shift(gap_open_prices)
-                    array.shift(gap_settle_prices)
-                    array.shift(gap_sizes)
-                    array.shift(gap_directions)
-                    array.shift(gap_filled)
-                    array.shift(gap_fill_bars)
-                    array.shift(gap_start_bars)
-                    array.shift(gap_fill_pcts)
-                    array.shift(gap_start_times)
-                    array.shift(gap_fill_times)
-                    if array.size(gap_active_indices) > 0
-                        for active_pos = array.size(gap_active_indices) - 1 to 0
-                            int stored_index = array.get(gap_active_indices, active_pos)
-                            if stored_index == 0
-                                array.remove(gap_active_indices, active_pos)
-                            else
-                                array.set(gap_active_indices, active_pos, stored_index - 1)
-
-                // Keep the entire available history independently of drawing capacity.
-                array.push(gap_open_prices, rth_open_price)
-                array.push(gap_settle_prices, settle_ref)
-                array.push(gap_sizes, abs_gap)
-                array.push(gap_directions, dir)
-                array.push(gap_filled, false)
-                array.push(gap_fill_bars, 0)
-                array.push(gap_start_bars, bar_index)
-                array.push(gap_fill_pcts, 0.0)
-                array.push(gap_start_times, time)
-                array.push(gap_fill_times, int(na))
-                
-                array.push(gap_active_indices, array.size(gap_open_prices) - 1)
-
-                // Set current session state
-                cur_gap_size := abs_gap
-                cur_gap_dir := dir
-                cur_gap_filled := false
-                cur_gap_bar_start := bar_index
-                cur_gap_open := rth_open_price
-                cur_gap_settle := settle_ref
-                cur_gap_max_fill := 0.0
-                cur_gap_fill_bar := 0
-                
-                // Alert
-                if gap_alert_new
-                    string dir_str = dir == 1 ? "UP" : "DOWN"
-                    alert("GAP " + dir_str + " " + f_fmt_price(abs_gap) + " pts | Open: " + f_fmt_price(rth_open_price) + " | Settle: " + f_fmt_price(settle_ref), alert.freq_once_per_bar)
-
-// ─── Fill Tracking: Check ALL Unfilled Gaps Every Bar ─────────────────
-
-if gap_enable and array.size(gap_active_indices) > 0
-    // Reverse iteration safely removes completed gaps without skipping a neighbor.
-    int active_count = array.size(gap_active_indices)
-    for active_pos = active_count - 1 to 0
-        int i = array.get(gap_active_indices, active_pos)
-        int   g_dir_i    = array.get(gap_directions, i)
-        float g_settle_i = array.get(gap_settle_prices, i)
-        float g_open_i   = array.get(gap_open_prices, i)
-        float g_size_i   = array.get(gap_sizes, i)
-        int   g_start_i  = array.get(gap_start_bars, i)
-        
-        // Check if price reached settle level
-        bool just_filled = false
-        if g_dir_i == 1 and low <= g_settle_i
-            just_filled := true
-        else if g_dir_i == -1 and high >= g_settle_i
-            just_filled := true
-        
-        // Update fill percentage
-        float fill_dist = 0.0
-        if g_dir_i == 1
-            fill_dist := g_open_i - math.min(low, g_open_i)
-        else
-            fill_dist := math.max(high, g_open_i) - g_open_i
-        
-        if g_size_i > 0
-            float new_pct = math.min(fill_dist / g_size_i * 100, 100.0)
-            float old_pct = array.get(gap_fill_pcts, i)
-            if new_pct > old_pct
-                array.set(gap_fill_pcts, i, new_pct)
-        
-        if just_filled
-            array.set(gap_filled, i, true)
-            array.set(gap_fill_bars, i, bar_index - g_start_i)
-            array.set(gap_fill_pcts, i, 100.0)
-            array.set(gap_fill_times, i, gap_bar_end_time)
-            array.remove(gap_active_indices, active_pos)
-            
-            // Alert on fill
-            if gap_alert_fill
-                string dir_str_i = g_dir_i == 1 ? "UP" : "DOWN"
-                int bars_to_fill = bar_index - g_start_i
-                alert("GAP " + dir_str_i + " FILLED | " + f_fmt_price(g_size_i) + " pts in " + str.tostring(bars_to_fill) + " bars", alert.freq_once_per_bar)
-
-// The latest gap can be filled even when the active list is empty.
-if gap_enable and array.size(gap_filled) > 0
-    int latest_gap_index = array.size(gap_filled) - 1
-    cur_gap_filled := array.get(gap_filled, latest_gap_index)
-    cur_gap_fill_bar := array.get(gap_fill_bars, latest_gap_index)
-    cur_gap_max_fill := array.get(gap_fill_pcts, latest_gap_index)
-
-// ============================================================================
-// GAP CLASSIFICATION
-// ============================================================================
-
-f_classify_gap(int dir, bool filled, int consec, float fill_pct) =>
-    string classification = ""
-    string dir_str = dir == 1 ? "UP" : "DN"
-    
-    if filled
-        classification := "GAP " + dir_str + " (FILLED)"
-    else
-        classification := "GAP " + dir_str + " (" + str.tostring(math.round(fill_pct)) + "% filled)"
-    
-    bool is_exhaustion_risk = consec >= 3
-    
-    [classification, is_exhaustion_risk]
-
-int cur_consec = cur_gap_dir == 1 ? consec_bull : consec_bear
-[cur_classification, cur_exhaustion_risk] = f_classify_gap(cur_gap_dir, cur_gap_filled, cur_consec, cur_gap_max_fill)
-
-// ============================================================================
-// VISUALIZATION: GAP ZONES, SETTLE LINES, LABELS
-// ============================================================================
-
-int gap_drawn_count = 0
-
-if barstate.islast and gap_enable
+if barstate.islast
     // Clean previous drawings
-    if array.size(gap_boxes) > 0
-        for i = 0 to array.size(gap_boxes) - 1
-            box.delete(array.get(gap_boxes, i))
+    for b in gap_boxes
+        box.delete(b)
     array.clear(gap_boxes)
-    
-    if array.size(gap_lines) > 0
-        for i = 0 to array.size(gap_lines) - 1
-            line.delete(array.get(gap_lines, i))
+    for l in gap_lines
+        line.delete(l)
     array.clear(gap_lines)
-    
-    if array.size(gap_labels) > 0
-        for i = 0 to array.size(gap_labels) - 1
-            label.delete(array.get(gap_labels, i))
+    for lb in gap_labels
+        label.delete(lb)
     array.clear(gap_labels)
+    if not na(gap_table)
+        table.delete(gap_table)
+        gap_table := na
+    if not na(msg_table)
+        table.delete(msg_table)
+        msg_table := na
 
-    // Scan all stored history, newest first. Hidden gaps do not consume slots.
-    int stored_count = array.size(gap_open_prices)
-    
-    if stored_count > 0 and (gap_show_zone or gap_show_settle or gap_show_labels)
-        for i = stored_count - 1 to 0
-            if gap_drawn_count >= gap_hist_count
-                break
+    if gap_enable and not na(config_error)
+        msg_table := table.new(position.top_left, 1, 1)
+        table.cell(msg_table, 0, 0, "Tatanka Gap Analysis\n" + config_error, text_color = #DAA520, text_size = get_size(gap_tbl_size), text_halign = text.align_left)
+    else if gap_enable
+        // The gaps in view, newest first (NinjaTrader GapEngine.Snapshot): started by the right edge of the chart and
+        // drawn to its left edge or beyond, up to Maximum Gaps to Show (0 = all).
+        int left_vis  = chart.left_visible_bar_time
+        int right_vis = chart.right_visible_bar_time
+        array<Gap> candidates = gap_hide_filled ? gap_active : gap_history
+        array<Gap> in_view = array.new<Gap>()
+        if array.size(candidates) > 0
+            for i = array.size(candidates) - 1 to 0
+                Gap g = array.get(candidates, i)
+                if not na(right_vis) and g.start_time > right_vis
+                    continue
+                if not (i_gap_extend_right and not g.filled()) and not na(left_vis) and g.end_bar_time() < left_vis
+                    continue
+                if gap_hist_count > 0 and array.size(in_view) >= gap_hist_count
+                    break
+                array.push(in_view, g)
 
-            bool g_fill = array.get(gap_filled, i)
-            if g_fill and gap_hide_filled
-                continue
+        // TradingView's 500 boxes go to the newest of them; a gap that doesn't fit and the older ones aren't drawn.
+        // Drawn oldest first, so the newest zones are painted last.
+        if gap_show_zone or gap_show_settle or gap_show_labels
+            int n_draw = 0
+            int boxes_used = 0
+            for g in in_view
+                int need = g.boxes_needed()
+                if boxes_used + need > MAX_DRAWINGS
+                    break
+                boxes_used += need
+                n_draw += 1
+            if n_draw > 0
+                int stored = array.size(gap_history)
+                for i = n_draw - 1 to 0
+                    Gap g = array.get(in_view, i)
+                    bool label_on = na(left_vis) or na(right_vis) or (g.start_time >= left_vis and g.start_time <= right_vis)
+                    f_draw_gap(g, stored, label_on, gap_boxes, gap_lines, gap_labels)
 
-            float g_open   = array.get(gap_open_prices, i)
-            float g_settle = array.get(gap_settle_prices, i)
-            int   g_dir    = array.get(gap_directions, i)
-            int   g_start_time = array.get(gap_start_times, i)
-            float g_size   = array.get(gap_sizes, i)
-            float g_pct    = array.get(gap_fill_pcts, i)
-            int   g_fill_time = array.get(gap_fill_times, i)
-            
-            float top_price = math.max(g_open, g_settle)
-            float bot_price = math.min(g_open, g_settle)
-            
-            // Timestamp coordinates keep older gaps drawable without bar-index limits.
-            int zone_end = gap_bar_end_time
-            if not i_gap_extend_right and i < stored_count - 1
-                zone_end := array.get(gap_start_times, i + 1)
-            if g_fill and not na(g_fill_time)
-                zone_end := math.min(zone_end, g_fill_time)
-            zone_end := math.max(g_start_time + 1, zone_end)
-            string zone_extend = i_gap_extend_right and not g_fill ? extend.right : extend.none
-
-            // Fill percentage is cumulative: the unfilled region never grows back.
-            float fill_edge = g_fill ? g_settle : g_open - g_dir * g_size * g_pct / 100.0
-            fill_edge := math.max(bot_price, math.min(top_price, fill_edge))
-            float remaining_top = g_dir == 1 ? fill_edge : top_price
-            float remaining_bot = g_dir == 1 ? bot_price : fill_edge
-            float touched_top = g_dir == 1 ? top_price : fill_edge
-            float touched_bot = g_dir == 1 ? fill_edge : bot_price
-
-            // Budget complete gaps before creating objects, so garbage collection
-            // cannot silently remove a newer gap to make room for an older one.
-            bool draw_full_zone = gap_show_zone and (g_fill or not i_gap_partial_fill)
-            bool draw_touched_zone = gap_show_zone and not draw_full_zone and i_gap_show_filled_part and g_pct > 0 and touched_top > touched_bot
-            bool draw_remaining_zone = gap_show_zone and not draw_full_zone and remaining_top > remaining_bot
-            int boxes_needed = (draw_full_zone ? 1 : 0) + (draw_touched_zone ? 1 : 0) + (draw_remaining_zone ? 1 : 0)
-            if array.size(gap_boxes) + boxes_needed > MAX_DRAWINGS
-                break
-            gap_drawn_count += 1
-
-            // Colors — strong for unfilled, muted for filled
-            color dir_col = g_dir == 1 ? color.new(#22c55e, 0) : color.new(#ef4444, 0)
-            color zone_col = g_dir == 1 ? gap_bull_color : gap_bear_color
-            color touched_col = gap_fill_color
-            color line_col = g_dir == 1 ? color.new(#22c55e, 30) : color.new(#ef4444, 30)
-            color lbl_col  = dir_col
-            
-            if g_fill
-                zone_col := gap_fill_color
-                line_col := color.new(#64748b, 70)
-                lbl_col  := color.new(#64748b, 30)
-            
-            // Dim older historical gaps
-            int gap_age = stored_count - 1 - i
-            if gap_age > 0
-                int dim = math.min(gap_age * 10, 40)
-                zone_col := color.new(zone_col, math.min(math.max(95, color.t(zone_col)), color.t(zone_col) + dim))
-                touched_col := color.new(touched_col, math.min(math.max(98, color.t(touched_col)), color.t(touched_col) + dim * 0.25))
-                line_col := color.new(line_col, math.min(85, 40 + dim))
-                lbl_col  := color.new(lbl_col, math.min(80, 20 + dim))
-            
-            // Only the remaining portion extends right; the touched area stays finite.
-            if draw_full_zone
-                box full_box = box.new(left=g_start_time, top=top_price, right=zone_end, bottom=bot_price, xloc=xloc.bar_time, extend=zone_extend, border_color=color.new(line_col, 40), border_width=1, bgcolor=zone_col, border_style=line.style_dotted)
-                array.push(gap_boxes, full_box)
-            if draw_touched_zone
-                box touched_box = box.new(left=g_start_time, top=touched_top, right=zone_end, bottom=touched_bot, xloc=xloc.bar_time, extend=extend.none, border_color=na, border_width=0, bgcolor=touched_col)
-                array.push(gap_boxes, touched_box)
-            if draw_remaining_zone
-                box remaining_box = box.new(left=g_start_time, top=remaining_top, right=zone_end, bottom=remaining_bot, xloc=xloc.bar_time, extend=zone_extend, border_color=color.new(line_col, 40), border_width=1, bgcolor=zone_col, border_style=line.style_dotted)
-                array.push(gap_boxes, remaining_box)
-            
-            // Settle line (fill target)
-            if gap_show_settle
-                l = line.new(g_start_time, g_settle, zone_end, g_settle, xloc=xloc.bar_time, extend=zone_extend, color=line_col, style=get_line_style(gap_settle_style), width=gap_settle_width)
-                array.push(gap_lines, l)
-            
-            // Label
-            if gap_show_labels
-                string dir_str = g_dir == 1 ? "GAP UP ▲" : "GAP DOWN ▼"
-                string size_str = f_fmt_price(g_size) + " pts"
-                string status_str = g_fill ? "FILLED" : g_pct > 0 ? str.tostring(g_pct, "#.##") + "% FILLED" : "UNFILLED"
-                string gap_txt = dir_str + "\n" + size_str + "\n" + status_str
-                
-                float lbl_price = g_dir == 1 ? top_price : bot_price
-                
-                lb = label.new(g_start_time, lbl_price, gap_txt, xloc=xloc.bar_time, color=color.new(color.black, 70), textcolor=lbl_col, style=g_dir == 1 ? label.style_label_lower_right : label.style_label_upper_right, size=get_size(gap_lbl_size_in))
-                array.push(gap_labels, lb)
-
-// ============================================================================
-// INFO TABLE
-// ============================================================================
-
-var table gap_table = table.new(get_pos(gap_tbl_pos), 2, 7, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.new(color.gray, 60))
-
-if barstate.islast and gap_show_table and gap_enable and cur_gap_dir != 0
-    string sz = get_size(gap_tbl_size)
-    
-    // Row 0: Direction
-    table.cell(gap_table, 0, 0, "GAP", text_color=color.white, text_size=sz, text_halign=text.align_left)
-    string dir_display = cur_gap_dir == 1 ? "▲ UP" : "▼ DOWN"
-    color dir_col = cur_gap_dir == 1 ? color.new(#22c55e, 0) : color.new(#ef4444, 0)
-    table.cell(gap_table, 1, 0, dir_display, text_color=dir_col, text_size=sz, text_halign=text.align_right)
-
-    // Stored history and visible drawings have separate limits.
-    table.cell(gap_table, 0, 1, "HISTORY", text_color=color.white, text_size=sz, text_halign=text.align_left)
-    string history_str = str.tostring(array.size(gap_open_prices)) + " stored / " + str.tostring(gap_drawn_count) + " shown"
-    table.cell(gap_table, 1, 1, history_str, text_color=color.gray, text_size=sz, text_halign=text.align_right)
-    
-    // Row 2: Fill status with color progression
-    table.cell(gap_table, 0, 2, "STATUS", text_color=color.white, text_size=sz, text_halign=text.align_left)
-    string fill_str = cur_gap_filled ? "FILLED" : str.tostring(math.round(cur_gap_max_fill)) + "% FILLED"
-    color fill_col = cur_gap_filled ? color.new(#22c55e, 0) : (cur_gap_max_fill > 50 ? color.yellow : color.gray)
-    table.cell(gap_table, 1, 2, fill_str, text_color=fill_col, text_size=sz, text_halign=text.align_right)
-    
-    // Row 3: Fill target price
-    table.cell(gap_table, 0, 3, "FILL TARGET", text_color=color.white, text_size=sz, text_halign=text.align_left)
-    table.cell(gap_table, 1, 3, f_fmt_price(cur_gap_settle), text_color=color.gray, text_size=sz, text_halign=text.align_right)
-    
-    // Row 4: Bar count
-    table.cell(gap_table, 0, 4, "BARS", text_color=color.white, text_size=sz, text_halign=text.align_left)
-    int bars_elapsed = bar_index - cur_gap_bar_start
-    string bars_str = cur_gap_filled ? str.tostring(cur_gap_fill_bar) + " to fill" : str.tostring(bars_elapsed) + " elapsed"
-    table.cell(gap_table, 1, 4, bars_str, text_color=color.gray, text_size=sz, text_halign=text.align_right)
-    
-    // Row 5: Consecutive same-direction gaps
-    table.cell(gap_table, 0, 5, "CONSECUTIVE", text_color=color.white, text_size=sz, text_halign=text.align_left)
-    string consec_str = str.tostring(cur_consec) + (cur_gap_dir == 1 ? " bull" : " bear")
-    color consec_col = cur_consec >= 3 ? color.new(#f59e0b, 0) : color.gray
-    table.cell(gap_table, 1, 5, consec_str, text_color=consec_col, text_size=sz, text_halign=text.align_right)
-    
-    // Row 6: Exhaustion risk flag
-    table.cell(gap_table, 0, 6, "EXHAUSTION", text_color=color.white, text_size=sz, text_halign=text.align_left)
-    string exh_str = cur_exhaustion_risk ? "⚠ ELEVATED" : "---"
-    color exh_col = cur_exhaustion_risk ? color.new(#f59e0b, 0) : color.gray
-    table.cell(gap_table, 1, 6, exh_str, text_color=exh_col, text_size=sz, text_halign=text.align_right)
+        // ============================================================================
+        // INFO TABLE (NinjaTrader RenderTable)
+        // ============================================================================
+        if gap_show_table
+            Gap latest = array.size(gap_history) > 0 ? array.last(gap_history) : na
+            string sz = get_size(gap_tbl_size)
+            color white = #F5F5F5
+            color warn  = #DAA520
+            gap_table := table.new(get_pos(gap_tbl_pos), 2, na(latest) ? 3 : 9, bgcolor = color.new(color.black, 17), frame_color = color.new(gap_fill_color, 40), frame_width = 1, border_width = 0)
+            f_table_row(gap_table, 0, "TATANKA", "GAP ANALYSIS", white, sz)
+            f_table_row(gap_table, 1, "HISTORY", str.tostring(array.size(gap_history)) + " stored / " + str.tostring(array.size(in_view)) + " in view", white, sz)
+            if na(latest)
+                f_table_row(gap_table, 2, "STATUS", "Waiting for a qualifying RTH gap", white, sz)
+            else
+                float pct = latest.fill_pct()
+                f_table_row(gap_table, 2, "GAP", latest.dir > 0 ? "UP" : "DOWN", color.new(latest.dir > 0 ? gap_bull_color : gap_bear_color, 0), sz)
+                f_table_row(gap_table, 3, "SIZE", f_fmt_price(latest.gap_size()) + " pts", white, sz)
+                f_table_row(gap_table, 4, "STATUS", latest.filled() ? "FILLED" : f_fmt_pct(pct) + "% FILLED", latest.filled() ? color.new(gap_bull_color, 0) : pct > 50 ? warn : white, sz)
+                f_table_row(gap_table, 5, "RTH CLOSE", f_fmt_price(latest.settle), white, sz)
+                f_table_row(gap_table, 6, "BARS", latest.filled() ? str.tostring(latest.fill_bar - latest.start_bar) + " to fill" : str.tostring(bar_index - latest.start_bar) + " elapsed", white, sz)
+                f_table_row(gap_table, 7, "CONSECUTIVE", str.tostring(consecutive) + (latest.dir > 0 ? " bull" : " bear"), white, sz)
+                f_table_row(gap_table, 8, "EXHAUSTION", consecutive >= 3 ? "ELEVATED" : "---", consecutive >= 3 ? warn : white, sz)
