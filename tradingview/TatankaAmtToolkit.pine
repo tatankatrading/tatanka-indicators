@@ -687,10 +687,10 @@ varip bool   al_warned = false  // the storm cap's warning was sent
 array<string> al_keys  = array.new_string()
 array<string> al_texts = array.new_string()
 
-f_al_event(string key, string text) =>
+f_al_event(string key, string msg) =>
     if barstate.isrealtime
         array.push(al_keys, key)
-        array.push(al_texts, text)
+        array.push(al_texts, msg)
 
 // One level at this update (LevelAlertTracker.Observe), compared with the last update: Cross Up from at or below the
 // level to above it, Cross Down the other way, Zone Entry from outside the band to inside it, as Level Alert Mode
