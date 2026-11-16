@@ -92,6 +92,7 @@ The TradingView Toolkit follows the NinjaTrader one where Pine allows it. These 
 - **Profiles from every trade.** On TradingView the prior day's value (pdPOC, pdVAH, pdVAL and the 80% Rule) and the current Session and Weekly profile come from 1-minute bars. NinjaTrader builds them from every trade (tick data). On a fast NQ day the two POCs can sit 20 points or more apart.
 - **Levels file or link.** Pine can't read files or web links, so the Patreon levels link and the `{root}` levels file work on NinjaTrader only. On TradingView you paste the levels, and re-create the alert after each paste.
 - **Discord alerts on any plan.** NinjaTrader posts alerts to Discord itself. On TradingView they go through the alert's webhook, which needs a paid plan: see [Alerts in Discord](#alerts-in-discord). App, pop-up, sound and email notifications work on every plan.
+- **Any number of alerts in a burst.** TradingView stops an alert that triggers more than 15 times in 3 minutes. NinjaTrader keeps sending. The storm cap can keep a TradingView alert under that: see [Alerts](#5-alerts).
 - **Spacing Discord posts.** NinjaTrader spaces its Discord posts out. TradingView sends each alert the moment it fires, and Pine can't delay one, so in a burst Discord can turn some away: see [Alerts in Discord](#alerts-in-discord).
 - **Unlimited drawings.** TradingView allows 500 lines, 500 boxes and 500 labels per script and removes the oldest first.
 
@@ -143,6 +144,7 @@ One TradingView alert covers every alert you switched on in the Toolkit. As on N
 - Crosses and Zone Entry compare each price update with the one before it. Price that crosses a level and comes back inside one bar sends both crosses.
 - Each event alerts at most once a bar, and only on live data.
 - An alert storm cap limits how many fire in a rolling window (30 per 60 minutes by default). Each alert counts once.
+- TradingView stops an alert that triggers more than 15 times in 3 minutes, and nothing more arrives until you restart it. NinjaTrader has no such limit. A busy open can get there, for example with Level Alert Mode on *Both* and the RTH VWAP, the Developing POC and PIVOT a few ticks apart. To rule it out, leave the storm cap on, set **Max Alerts per Window** to 10 (7 on a seconds chart) and **Window (minutes)** to 5, or to your bar size if longer, then re-create the alert. The cap's warnings count as alerts too, so these stay under 15.
 
 **18. Alerts → Level Alert Mode** (v1.2.4): *Cross* (the default, as before), *Zone Entry* or *Both*. Zone Entry fires when price moves from outside a band around a level to inside it, for example "IBH Zone Entry @ 6812.25 (±1.00)". It covers every level-cross alert: IB, OVN, RTH VWAP, the prior day's, week's and month's highs and lows, the Weekly Open, the pd and pm value, the Developing POC, VAH and VAL, and the daily levels.
 

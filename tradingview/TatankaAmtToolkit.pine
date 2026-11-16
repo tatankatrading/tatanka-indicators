@@ -487,7 +487,7 @@ pb_atr_len       = input.int(14, "Daily ATR Period", group=g_tbl)
 
 // --- 18. Alerts ---
 alertcap_enable     = input.bool(true, "Enable Alert Storm Cap", group=g_alerts, tooltip="Soft cap on total alerts within a rolling window to prevent webhook flooding. When the cap is hit, one warning alert fires and further alerts are suppressed until the window rolls forward.")
-alertcap_max        = input.int(30, "Max Alerts per Window", minval=5, maxval=200, group=g_alerts)
+alertcap_max        = input.int(30, "Max Alerts per Window", minval=5, maxval=200, group=g_alerts, tooltip="TradingView stops an alert that triggers more than 15 times in 3 minutes. To stay under that, use 10 or fewer (7 on a seconds chart) with a Window of 5 minutes or more and at least the bar size: the cap's warnings count too. A TradingView alert keeps the settings it was created with: re-create it after changing this.")
 alertcap_window_min = input.int(60, "Window (minutes)", minval=5, maxval=1440, group=g_alerts)
 
 // --- Added in v1.2.4 ---
